@@ -54,9 +54,11 @@ enum ScoreCalculator {
         let yakitori = yakitoriFlags.count == n ? yakitoriFlags : Array(repeating: false, count: n)
 
         // 1) 順位（同点は tiePriority の小さい人が上位。指定がなければ席順＝配列の前の人が上位）
-        let pri = tiePriority?.count == n ? tiePriority! : Array(0..<n)
-        let order = (0..<n).sorted { a, b in
-            rawScores[a] == rawScores[b] ? (pri[a], a) < (pri[b], b) : rawScores[a] > rawScores[b]
+        let pri: [Int] = (tiePriority?.count == n) ? (tiePriority ?? []) : Array(0..<n)
+        let order: [Int] = (0..<n).sorted { (a: Int, b: Int) -> Bool in
+            if rawScores[a] != rawScores[b] { return rawScores[a] > rawScores[b] }
+            if pri[a] != pri[b] { return pri[a] < pri[b] }
+            return a < b
         }
         var rankOf = Array(repeating: 0, count: n)
         for (pos, idx) in order.enumerated() { rankOf[idx] = pos + 1 }

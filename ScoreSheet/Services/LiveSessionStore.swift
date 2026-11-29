@@ -47,6 +47,7 @@ enum LiveSessionStore {
             tags: s.tags, memo: s.memo,
             createdAt: s.createdAt, updatedAt: s.updatedAt,
             inputModeRaw: s.inputModeRaw, ruleJSON: s.ruleJSON,
+            extrasJSON: s.extrasJSON.isEmpty ? nil : s.extrasJSON,
             rounds: s.sortedRounds.map {
                 RoundBackup(id: $0.id, roundNumber: $0.roundNumber,
                             points: $0.points, memo: $0.memo, createdAt: $0.createdAt)
@@ -70,6 +71,7 @@ enum LiveSessionStore {
         session.updatedAt = s.updatedAt
         session.inputModeRaw = s.inputModeRaw
         session.ruleJSON = s.ruleJSON
+        session.extrasJSON = s.extrasJSON ?? ""
         context.insert(session)
 
         for r in s.rounds {

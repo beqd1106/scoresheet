@@ -121,6 +121,26 @@ struct TableSetupView: View {
                             .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
                     }
 
+                    // チップの入れ方
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        SectionLabel(text: "チップの入れ方")
+                        Picker("チップの入れ方", selection: $vm.chipMode) {
+                            ForEach(ChipInputMode.allCases) { Text($0.displayName).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(vm.chipMode.summary)
+                            .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if vm.chipMode == .stock {
+                            HStack {
+                                Text("最初の枚数（1人あたり）").font(AppFont.body(15)).foregroundStyle(Theme.ink)
+                                Spacer()
+                                Text("\(vm.chipStart)枚").font(AppFont.number(17, weight: .bold)).foregroundStyle(Theme.accent)
+                                Stepper("", value: $vm.chipStart, in: 0...999, step: 5).labelsHidden()
+                            }
+                        }
+                    }
+
                     // タグ（任意）
                     VStack(alignment: .leading, spacing: Space.md) {
                         SectionLabel(text: "タグ（任意）")

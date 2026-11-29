@@ -15,6 +15,9 @@ final class TableSetupViewModel {
     private(set) var tagsFromRule: [String] = []
     var memo: String = ""
     var inputMode: InputMode = .point
+    /// チップの入れ方と、持ち枚数方式の最初の枚数。
+    var chipMode: ChipInputMode = .delta
+    var chipStart: Int = SessionExtras.defaultChipStart
     var rule: GameRule = GameRule.standard(for: .yonma)
 
     init(defaultGameType: GameType = .yonma,
@@ -117,13 +120,20 @@ final class TableSetupViewModel {
             roster.first { $0.id == id }?.participant
         }
         guard participants.count == requiredCount else { return nil }
-        return TableSession(gameType: gameType,
-                            participants: participants,
-                            pointCoefficientPer1000: pointCoefficientPer1000,
-                            chipPointCoefficient: chipPointCoefficient,
-                            tags: tags,
-                            memo: memo,
-                            inputMode: inputMode,
-                            rule: rule)
+        let session = TableSession(gameType: gameType,
+                                   participants: participants,
+                                   pointCoefficientPer1000: pointCoefficientPer1000,
+                                   chipPointCoefficient: chipPointCoefficient,
+                                   tags: tags,
+                                   memo: memo,
+                                   inputMode: inputMode,
+                                   rule: rule)
+        if chipMode == .stock {
+            var e = SessionExtras()
+            e.chipMode = .stock
+            e.chipStartDefault = chipStart
+            session.extras = e
+        }
+        return session
     }
 }

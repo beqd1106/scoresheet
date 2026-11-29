@@ -58,6 +58,29 @@ struct GameSettingsSheet: View {
     @State private var showSaveRule = false
     @State private var saveRuleName = ""
     @State private var savedNotice: String?
+    @State private var confirmStock = false
+
+    private var chipModeBinding: Binding<ChipInputMode> {
+        Binding(get: { session.extras.chipMode }, set: { mode in
+            if mode == .stock && session.chips.contains(where: { $0.chipCount != 0 }) {
+                confirmStock = true
+            } else {
+                setChipMode(mode)
+            }
+        })
+    }
+
+    private func setChipMode(_ mode: ChipInputMode) {
+        var e = session.extras
+        e.chipMode = mode
+        session.extras = e
+        if mode == .stock {
+            let ids = session.participants.map(\.id)
+            let texts = e.chipTexts(ids)
+            session.chips = zip(ids, texts).map { ChipEntry(participantID: $0, chipCount: Int($1) ?? 0) }
+        }
+        try? context.save()
+    }
 
     private var suggestions: [String] {
         let used = Set(session.tags)
@@ -138,6 +161,24 @@ struct GameSettingsSheet: View {
                         if let savedNotice {
                             Text(savedNotice).font(AppFont.body(12)).foregroundStyle(Theme.accent)
                         }
+                    }
+
+                    // チップの入れ方
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        SectionLabel(text: "チップの入れ方")
+                        Picker("チップの入れ方", selection: chipModeBinding) {
+                            ForEach(ChipInputMode.allCases) { Text($0.displayName).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(session.extras.chipMode.summary)
+                            .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .confirmationDialog("持ち枚数に切り替えますか？", isPresented: $confirmStock, titleVisibility: .visible) {
+                        Button("切り替える") { setChipMode(.stock) }
+                        Button("キャンセル", role: .cancel) {}
+                    } message: {
+                        Text("入力済みのチップの増減は、最後の枚数が全員そろうまで 0 として扱います。")
                     }
 
                     // タグ

@@ -35,6 +35,8 @@ struct SessionBackup: Codable, Equatable {
     var updatedAt: Date
     var inputModeRaw: String
     var ruleJSON: String
+    /// v1.7 追加（チップの持ち枚数・途中参加）。古いバックアップには無い。
+    var extrasJSON: String?
     var rounds: [RoundBackup]
 }
 

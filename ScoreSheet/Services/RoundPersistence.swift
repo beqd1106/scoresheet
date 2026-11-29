@@ -105,9 +105,12 @@ enum RoundPersistence {
         let active = activeIndices(sitOut: sitOut, session: session)
         let vals = active.map { c -> Int in c < row.count ? (Int(row[c]) ?? 0) : 0 }
         let pri = tiePriority(tieOrder: tieOrder, ids: active.map { participants[$0].id })
-        return active.indices.sorted { a, b in
-            vals[a] == vals[b] ? (pri[a], a) < (pri[b], b) : vals[a] > vals[b]
-        }.map { active[$0] }
+        let sortedIdx: [Int] = active.indices.sorted { (a: Int, b: Int) -> Bool in
+            if vals[a] != vals[b] { return vals[a] > vals[b] }
+            if pri[a] != pri[b] { return pri[a] < pri[b] }
+            return a < b
+        }
+        return sortedIdx.map { active[$0] }
     }
 
     // MARK: 読み込み

@@ -22,6 +22,8 @@ final class TableSession {
     // JSON 文字列（プリミティブ）で保持して軽量マイグレーションを確実にする。
     var inputModeRaw: String = InputMode.point.rawValue
     var ruleJSON: String = ""
+    /// チップの持ち枚数・途中参加などの追加情報（v1.7 追加・JSON）。空なら何もなし。
+    var extrasJSON: String = ""
 
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
@@ -57,6 +59,24 @@ final class TableSession {
     var gameType: GameType {
         get { GameType(rawValue: gameTypeRaw) ?? .yonma }
         set { gameTypeRaw = newValue.rawValue }
+    }
+
+    /// 追加情報（チップの入れ方・持ち枚数・途中参加）。
+    var extras: SessionExtras {
+        get { SessionExtras.decode(extrasJSON) }
+        set { extrasJSON = newValue.encoded() }
+    }
+
+    /// その人がこの回戦より後から入った（＝この回戦は「参加前」）か。
+    func isBeforeJoin(_ participantID: UUID, roundIndex: Int) -> Bool {
+        guard let joinID = extras.joinedRoundID(for: participantID) else { return false }
+        let rounds = sortedRounds
+        if let k = rounds.firstIndex(where: { $0.id == joinID }) { return roundIndex < k }
+        // 入った回戦が消されていたら、はじめて記録に出てくる回戦を入った回戦とみなす。
+        if let k = rounds.firstIndex(where: { r in r.points.contains { $0.participantID == participantID } }) {
+            return roundIndex < k
+        }
+        return roundIndex < rounds.count
     }
 
     var inputMode: InputMode {

@@ -26,6 +26,13 @@ struct TableScoreView: View {
     @State private var tieOrder: [[UUID]] = []
     /// 同点の着順を決めるシートを開いている回戦。
     @State private var tieSheet: TieSheetTarget?
+    /// チップの持ち枚数シート・途中参加シート。
+    @State private var showChipStock = false
+    @State private var showJoin = false
+    /// 途中から入った人 → はじめて入った回戦の番号（それより前は「参加前」）。
+    @State private var joinIndex: [UUID: Int] = [:]
+    /// チップの入れ方（持ち枚数なら true）。表示のたびに JSON を読まないよう覚えておく。
+    @State private var chipStockMode = false
     @State private var loaded = false
     @State private var showSettings = false
     @State private var showRules = false
@@ -112,7 +119,7 @@ struct TableScoreView: View {
                 }
             }
         }
-        .sheet(isPresented: $showSettings) { GameSettingsSheet(session: session) }
+        .sheet(isPresented: $showSettings, onDismiss: syncExtras) { GameSettingsSheet(session: session) }
         .sheet(isPresented: $showRules) { RuleSettingsSheet(session: session) }
         .sheet(isPresented: $showLive) { LiveHostSheet(session: session) }
         // 入力が保存されるたびに、共有中なら見ている人へ最新の内容を送る。
@@ -184,9 +191,48 @@ struct TableScoreView: View {
                             ForEach(session.tags, id: \.self) { TagChip(text: $0) }
                         }
                     }
+                    headerActions
                 }
             }
         }
+    }
+
+    /// ゲーム中によく使う操作（みんなに共有・人を足して4人回し）。
+    private var headerActions: some View {
+        HStack(spacing: Space.sm) {
+            if !isSharing {
+                actionPill("みんなに共有", systemImage: "dot.radiowaves.left.and.right") { showLive = true }
+            }
+            if canJoinRotation {
+                actionPill("人を足して4人回し", systemImage: "person.badge.plus") { focus = nil; showJoin = true }
+            }
+            Spacer(minLength: 0)
+        }
+        .sheet(isPresented: $showJoin) {
+            JoinPlayerSheet(current: participants) { p, out in join(p, sitOutID: out) }
+        }
+        .sheet(isPresented: $showChipStock) {
+            ChipStockSheet(participants: participants, extras: session.extras) { e in saveChipStock(e) }
+        }
+    }
+
+    private func actionPill(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage).font(.system(size: 12, weight: .semibold))
+                Text(title).font(AppFont.body(13, weight: .semibold))
+            }
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, Space.md).frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Theme.accent.opacity(0.10)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 三麻を3人で打っているときだけ、途中から人を足して4人回しにできる。
+    private var canJoinRotation: Bool {
+        guard let rotate = session.gameType.rotationPlayerCount else { return false }
+        return n == session.seatCount && rotate > n
     }
 
     private var modePill: some View {
@@ -528,7 +574,14 @@ struct TableScoreView: View {
     /// 1マス分。回し打ちの抜け番なら「抜け」を出す。
     @ViewBuilder
     private func playerCell(_ r: Int, _ c: Int, settlement: RoundSettlement?) -> some View {
-        if isSitOut(r, c) {
+        if isPreJoin(r, c) {
+            Text("参加前")
+                .font(AppFont.body(11, weight: .semibold))
+                .foregroundStyle(Theme.inkFaint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.sunken.opacity(0.6))
+                .accessibilityLabel("\(r + 1)回戦は\(participants[c].name)の参加前")
+        } else if isSitOut(r, c) {
             sitOutCell(r)
         } else {
             cellContent(r, c, settlement: settlement)
@@ -538,7 +591,12 @@ struct TableScoreView: View {
     /// 回戦ラベル。タップで削除・ヤキトリ指定のメニュー。
     private func roundLabel(_ r: Int, warn: Color?) -> some View {
         Menu {
-            if isRotation { sitOutMenuItems(r) }
+            if isRotation && !roundHasPreJoin(r) { sitOutMenuItems(r) }
+            if let p = undoableJoiner(at: r) {
+                Button(role: .destructive) { undoJoin(p) } label: {
+                    Label("\(p.name)の追加を取り消す", systemImage: "person.badge.minus")
+                }
+            }
             if !tieGroups(r).isEmpty {
                 Button { tieSheet = TieSheetTarget(id: r) } label: {
                     Label("同点の着順を決める", systemImage: "arrow.up.arrow.down")
@@ -741,13 +799,17 @@ struct TableScoreView: View {
                 }
                 ForEach(Array(participants.enumerated()), id: \.element.id) { idx, _ in
                     gridCell(width: colW, height: 44, showRight: idx < n - 1) {
-                        inputCell(text: idx < chipText.count ? chipText[idx] : "",
-                                  selected: focus == .chip(idx),
-                                  size: 15,
-                                  color: Theme.pointColor(chipCount(idx)),
-                                  height: 36,
-                                  placeholder: "0")
-                            .onTapGesture { focus = .chip(idx) }
+                        if chipStockMode {
+                            stockChipCell(idx)
+                        } else {
+                            inputCell(text: idx < chipText.count ? chipText[idx] : "",
+                                      selected: focus == .chip(idx),
+                                      size: 15,
+                                      color: Theme.pointColor(chipCount(idx)),
+                                      height: 36,
+                                      placeholder: "0")
+                                .onTapGesture { focus = .chip(idx) }
+                        }
                     }
                 }
             }
@@ -1017,6 +1079,7 @@ struct TableScoreView: View {
         tieOrder = input.tieOrder
         ruleCache = session.rule
         loaded = true
+        syncExtras()
     }
 
     /// 入力方式が変わったときに、保存済みの内容から表を作り直す。
@@ -1101,6 +1164,108 @@ struct TableScoreView: View {
     private var currentInput: ScoreTableInput {
         ScoreTableInput(rows: rows, yakitori: yakitori, busters: busters, chips: chipText, sitOut: sitOut,
                         tieOrder: tieOrder)
+    }
+
+    // MARK: 途中参加・チップの持ち枚数
+
+    /// 追加情報（チップの入れ方・途中参加）を表に合わせる。
+    private func syncExtras() {
+        let e = session.extras
+        chipStockMode = e.chipMode == .stock
+        let rounds = session.sortedRounds
+        var idx: [UUID: Int] = [:]
+        for p in participants {
+            guard let rid = e.joinedRoundID(for: p.id) else { continue }
+            if let k = rounds.firstIndex(where: { $0.id == rid }) {
+                idx[p.id] = k
+            } else if let k = rounds.firstIndex(where: { r in r.points.contains { $0.participantID == p.id } }) {
+                idx[p.id] = k
+            } else {
+                idx[p.id] = rounds.count
+            }
+        }
+        joinIndex = idx
+        if chipStockMode {
+            let texts = e.chipTexts(participants.map(\.id))
+            if texts != chipText { chipText = texts }
+        }
+    }
+
+    private func isPreJoin(_ r: Int, _ c: Int) -> Bool {
+        guard c < n, let k = joinIndex[participants[c].id] else { return false }
+        return r < k
+    }
+
+    private func roundHasPreJoin(_ r: Int) -> Bool {
+        (0..<n).contains { isPreJoin(r, $0) }
+    }
+
+    /// 持ち枚数方式のチップ欄。増減（全員そろうまでは –）を出し、タップでシートを開く。
+    private func stockChipCell(_ idx: Int) -> some View {
+        let e = session.extras
+        let d = e.isStockComplete(participants.map(\.id)) ? e.delta(for: participants[idx].id) : nil
+        return Button { focus = nil; showChipStock = true } label: {
+            Text(d.map { $0.signedPointString } ?? "–")
+                .font(AppFont.number(15, weight: .semibold))
+                .foregroundStyle(d.map { Theme.pointColor($0) } ?? Theme.inkFaint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: Radius.small).stroke(Theme.accent.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 3])).padding(4))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(participants[idx].name)のチップ。持ち枚数を入れる")
+    }
+
+    private func saveChipStock(_ e: SessionExtras) {
+        session.extras = e
+        let texts = e.chipTexts(participants.map(\.id))
+        if texts != chipText { chipText = texts } else { persist() }
+    }
+
+    /// 1人足して4人回しにする。これまでの回戦はその人を「参加前」にし、次の回戦から回す。
+    private func join(_ p: Participant, sitOutID: UUID) {
+        guard !participants.contains(where: { $0.id == p.id }) else { return }
+        persist()
+        session.participants.append(p)
+        try? context.save()
+        reloadFromSession()          // これまでの回戦は、足した人がいない＝抜け番として読まれる
+        let lastIsEmpty = rows.last?.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } ?? false
+        if !lastIsEmpty { addRound() }
+        if !sitOut.isEmpty { sitOut[sitOut.count - 1] = sitOutID }
+        persist()
+        if let first = session.sortedRounds.last {
+            var e = session.extras
+            e.joinedAt[p.id.uuidString] = first.id
+            session.extras = e
+            try? context.save()
+        }
+        syncExtras()
+    }
+
+    /// まだ1回も点数が入っていない途中参加の人（この回戦で入った人）なら返す。取り消せる。
+    private func undoableJoiner(at r: Int) -> Participant? {
+        for p in participants {
+            guard let k = joinIndex[p.id], k == r else { continue }
+            let played = session.rounds.contains { round in
+                round.points.contains { $0.participantID == p.id && ($0.point != 0 || $0.rawScore != nil) }
+            }
+            if !played && session.chipCount(for: p.id) == 0 { return p }
+        }
+        return nil
+    }
+
+    private func undoJoin(_ p: Participant) {
+        persist()
+        session.participants.removeAll { $0.id == p.id }
+        for round in session.rounds { round.points.removeAll { $0.participantID == p.id } }
+        session.chips.removeAll { $0.participantID == p.id }
+        var e = session.extras
+        e.joinedAt[p.id.uuidString] = nil
+        e.chipStocks[p.id.uuidString] = nil
+        session.extras = e
+        try? context.save()
+        reloadFromSession()
+        persist()
     }
 
     // MARK: 回し打ち（抜け番）

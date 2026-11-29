@@ -165,6 +165,14 @@ struct FinalResultView: View {
                                 memo: "",
                                 inputMode: session.inputMode,
                                 rule: session.rule)
+        // チップの入れ方（持ち枚数なら最初の枚数も）は引き継ぎ、記録は引き継がない。
+        let e = session.extras
+        if e.chipMode == .stock {
+            var ne = SessionExtras()
+            ne.chipMode = .stock
+            ne.chipStartDefault = e.chipStartDefault
+            next.extras = ne
+        }
         context.insert(next)
         try? context.save()
         path = NavigationPath()      // ホームまで戻してから新しいゲームを開く
