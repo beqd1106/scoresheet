@@ -492,7 +492,8 @@ struct TableScoreView: View {
             } else if r + 1 < rows.count, let first = activeColumns(r + 1).first {
                 focus = .cell(r + 1, first)
             } else {
-                focus = .chip(0)
+                // 持ち枚数方式のチップはシートで入れるので、テンキーはここで閉じる。
+                focus = chipStockMode ? nil : .chip(0)
             }
         case .chip(let c)?:
             focus = c + 1 < n ? .chip(c + 1) : nil
