@@ -47,14 +47,16 @@ enum ScoreCalculator {
                        rawScores: [Int],
                        yakitoriFlags: [Bool],
                        busterIDs: [UUID?] = [],
+                       tiePriority: [Int]? = nil,
                        rule: GameRule) -> [RoundSettlement] {
         let n = participantIDs.count
         guard n > 0, rawScores.count == n else { return [] }
         let yakitori = yakitoriFlags.count == n ? yakitoriFlags : Array(repeating: false, count: n)
 
-        // 1) 順位（同点は席順＝配列の前にいる人を上位とする）
+        // 1) 順位（同点は tiePriority の小さい人が上位。指定がなければ席順＝配列の前の人が上位）
+        let pri = tiePriority?.count == n ? tiePriority! : Array(0..<n)
         let order = (0..<n).sorted { a, b in
-            rawScores[a] == rawScores[b] ? a < b : rawScores[a] > rawScores[b]
+            rawScores[a] == rawScores[b] ? (pri[a], a) < (pri[b], b) : rawScores[a] > rawScores[b]
         }
         var rankOf = Array(repeating: 0, count: n)
         for (pos, idx) in order.enumerated() { rankOf[idx] = pos + 1 }

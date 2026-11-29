@@ -22,6 +22,10 @@ struct TableScoreView: View {
     @State private var chipText: [String] = []
     /// sitOut[roundIndex] = 回し打ちでその回戦に抜ける人（回し打ちでなければ nil）。
     @State private var sitOut: [UUID?] = []
+    /// 同点の着順（回戦ごと・前の人ほど上）。空なら席順。
+    @State private var tieOrder: [[UUID]] = []
+    /// 同点の着順を決めるシートを開いている回戦。
+    @State private var tieSheet: TieSheetTarget?
     @State private var loaded = false
     @State private var showSettings = false
     @State private var showRules = false
@@ -34,6 +38,8 @@ struct TableScoreView: View {
 
     /// 現在入力しているマス（アプリ内テンキーの対象）。
     @State private var focus: FocusTarget?
+
+    private struct TieSheetTarget: Identifiable { let id: Int }
 
     /// 入力欄の位置。
     private enum FocusTarget: Hashable {
@@ -263,7 +269,8 @@ struct TableScoreView: View {
     }
 
     private var hintText: String {
-        let rotation = isRotation ? "「抜け」のマスをタップすると、その回戦に抜ける人を変えられます。" : ""
+        let rotation = (isRotation ? "「抜け」のマスをタップすると、その回戦に抜ける人を変えられます。" : "")
+            + "同点のときは上家が上の着順。変えるときは回戦名をタップします。"
         guard isRaw else {
             return "マスをタップして、下のキーで入力します。各回、全員の合計が 0 になるように入力してください（1人だけ空欄なら杖のキーで自動補完）。" + rotation
         }
@@ -494,6 +501,7 @@ struct TableScoreView: View {
             }
         }
         .background(Theme.card)
+        .sheet(item: $tieSheet) { t in tieSheetView(t.id) }
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: Radius.small, bottomTrailingRadius: Radius.small))
         .overlay(
             UnevenRoundedRectangle(bottomLeadingRadius: Radius.small, bottomTrailingRadius: Radius.small)
@@ -531,6 +539,11 @@ struct TableScoreView: View {
     private func roundLabel(_ r: Int, warn: Color?) -> some View {
         Menu {
             if isRotation { sitOutMenuItems(r) }
+            if !tieGroups(r).isEmpty {
+                Button { tieSheet = TieSheetTarget(id: r) } label: {
+                    Label("同点の着順を決める", systemImage: "arrow.up.arrow.down")
+                }
+            }
             if isRaw && rule.tobiEnabled && rule.tobiPayee == .buster {
                 ForEach(tobiIndices(r), id: \.self) { c in
                     Menu("\(participants[c].name)を飛ばした人") {
@@ -578,6 +591,12 @@ struct TableScoreView: View {
                         .font(AppFont.number(10, weight: .bold))
                         .foregroundStyle(warn)
                         .lineLimit(1).minimumScaleFactor(0.6)
+                } else if !tieGroups(r).isEmpty {
+                    Text("同点")
+                        .font(AppFont.body(9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Capsule().fill(Theme.accentYellow))
                 }
             }
         }
@@ -656,7 +675,41 @@ struct TableScoreView: View {
                                            yakitori: yakitoriRow(r),
                                            busters: busterRow(r),
                                            sitOut: sitOutAt(r),
+                                           tieOrder: tieOrderRow(r),
                                            session: session)
+    }
+
+    // MARK: 同点の着順
+
+    private func tieOrderRow(_ r: Int) -> [UUID] {
+        r < tieOrder.count ? tieOrder[r] : []
+    }
+
+    /// その回戦の同点の組（着順の上から並べた列番号つき）。全員の入力がそろったときだけ。
+    private func tieGroups(_ r: Int) -> [TieOrderSheet.Group] {
+        guard r < rows.count else { return [] }
+        let groups = RoundPersistence.tiedGroups(row: rows[r], sitOut: sitOutAt(r), session: session)
+        guard !groups.isEmpty else { return [] }
+        let finish = RoundPersistence.finishingOrder(row: rows[r], sitOut: sitOutAt(r),
+                                                     tieOrder: tieOrderRow(r), session: session)
+        return groups.map { g in
+            let cols = g.sorted { (finish.firstIndex(of: $0) ?? 0) < (finish.firstIndex(of: $1) ?? 0) }
+            let top = cols.compactMap { finish.firstIndex(of: $0) }.min() ?? 0
+            return TieOrderSheet.Group(value: Int(rows[r][cols[0]]) ?? 0, startRank: top + 1, columns: cols)
+        }
+        .sorted { $0.startRank < $1.startRank }
+    }
+
+    private func setTieOrder(_ r: Int, groups: [[Int]]) {
+        while tieOrder.count < rows.count { tieOrder.append([]) }
+        guard r < tieOrder.count else { return }
+        tieOrder[r] = groups.flatMap { $0.compactMap { $0 < n ? participants[$0].id : nil } }
+    }
+
+    private func tieSheetView(_ r: Int) -> some View {
+        TieOrderSheet(roundNumber: r + 1, participants: participants, isRaw: isRaw, groups: tieGroups(r),
+                      onDone: { setTieOrder(r, groups: $0) },
+                      onReset: { if r < tieOrder.count { tieOrder[r] = [] } })
     }
 
     /// その回戦・そのプレイヤーの確定ポイント（未確定なら 0）。
@@ -961,6 +1014,7 @@ struct TableScoreView: View {
         busters = input.busters
         chipText = input.chips
         sitOut = input.sitOut
+        tieOrder = input.tieOrder
         ruleCache = session.rule
         loaded = true
     }
@@ -976,6 +1030,7 @@ struct TableScoreView: View {
         yakitori.append(Array(repeating: false, count: n))
         busters.append(Array(repeating: nil, count: n))
         sitOut.append(isRotation ? RoundPersistence.nextSitOut(after: sitOut.last ?? nil, participants: participants) : nil)
+        tieOrder.append([])
     }
 
     /// その回戦で空欄がちょうど1つなら、想定合計になるよう自動補完。
@@ -1007,7 +1062,9 @@ struct TableScoreView: View {
         if r < yakitori.count { yakitori.remove(at: r) }
         if r < busters.count { busters.remove(at: r) }
         if r < sitOut.count { sitOut.remove(at: r) }
+        if r < tieOrder.count { tieOrder.remove(at: r) }
         if rows.isEmpty {
+            tieOrder = [[]]
             rows = [Array(repeating: "", count: n)]
             yakitori = [Array(repeating: false, count: n)]
             busters = [Array(repeating: nil, count: n)]
@@ -1042,7 +1099,8 @@ struct TableScoreView: View {
     }
 
     private var currentInput: ScoreTableInput {
-        ScoreTableInput(rows: rows, yakitori: yakitori, busters: busters, chips: chipText, sitOut: sitOut)
+        ScoreTableInput(rows: rows, yakitori: yakitori, busters: busters, chips: chipText, sitOut: sitOut,
+                        tieOrder: tieOrder)
     }
 
     // MARK: 回し打ち（抜け番）

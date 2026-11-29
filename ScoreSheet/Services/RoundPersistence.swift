@@ -8,6 +8,9 @@ struct ScoreTableInput: Equatable {
     var busters: [[UUID?]] = []      // その人を飛ばした人
     var chips: [String] = []         // チップ枚数
     var sitOut: [UUID?] = []         // 回し打ちの抜け番（回戦ごと・回し打ちでなければ nil）
+    /// 同点のときの着順（回戦ごと）。前にいる人ほど上の着順。空なら席順（上家が上）。
+    /// 同じ点数の人どうしの並びにだけ使う。
+    var tieOrder: [[UUID]] = []
 
     /// 回戦数に対して補助配列が足りなければ埋める（人数変更・旧データ対策）。
     mutating func normalize(playerCount n: Int) {
@@ -24,6 +27,8 @@ struct ScoreTableInput: Equatable {
         busters = Array(busters.prefix(rows.count))
         while sitOut.count < rows.count { sitOut.append(nil) }
         sitOut = Array(sitOut.prefix(rows.count))
+        while tieOrder.count < rows.count { tieOrder.append([]) }
+        tieOrder = Array(tieOrder.prefix(rows.count))
         for i in yakitori.indices where yakitori[i].count != n {
             yakitori[i] = Array(repeating: false, count: n)
         }
@@ -71,6 +76,40 @@ enum RoundPersistence {
         return participants.indices.filter { participants[$0].id != sitOut }
     }
 
+    // MARK: 同点の着順
+
+    /// 同点のときの優先度（小さいほど上の着順）。tieOrder にいる人はその順、いない人は席順で後ろ。
+    static func tiePriority(tieOrder: [UUID], ids: [UUID]) -> [Int] {
+        ids.enumerated().map { seat, id in
+            if let k = tieOrder.firstIndex(of: id) { return k }
+            return 10_000 + seat
+        }
+    }
+
+    /// その回戦で同じ点数の人たちの組（列番号・席順）。全員の入力がそろったときだけ返す。
+    /// 素点入力は持ち点、ポイント入力はポイントで比べる。
+    static func tiedGroups(row: [String], sitOut: UUID? = nil, session: TableSession) -> [[Int]] {
+        let active = activeIndices(sitOut: sitOut, session: session)
+        guard active.count == session.seatCount else { return [] }
+        let values = active.map { $0 < row.count ? Int(row[$0].trimmingCharacters(in: .whitespaces)) : nil }
+        guard values.allSatisfy({ $0 != nil }) else { return [] }
+        var groups: [Int: [Int]] = [:]
+        for (k, c) in active.enumerated() { groups[values[k]!, default: []].append(c) }
+        return groups.values.filter { $0.count > 1 }.sorted { $0[0] < $1[0] }
+    }
+
+    /// 卓についた人の着順（列番号を上から順に）。同点は tieOrder、なければ席順。
+    static func finishingOrder(row: [String], sitOut: UUID? = nil, tieOrder: [UUID] = [],
+                               session: TableSession) -> [Int] {
+        let participants = session.participants
+        let active = activeIndices(sitOut: sitOut, session: session)
+        let vals = active.map { c -> Int in c < row.count ? (Int(row[c]) ?? 0) : 0 }
+        let pri = tiePriority(tieOrder: tieOrder, ids: active.map { participants[$0].id })
+        return active.indices.sorted { a, b in
+            vals[a] == vals[b] ? (pri[a], a) < (pri[b], b) : vals[a] > vals[b]
+        }.map { active[$0] }
+    }
+
     // MARK: 読み込み
 
     /// セッションから画面用の入力内容を組み立てる。
@@ -106,6 +145,13 @@ enum RoundPersistence {
             return session.chips.contains { $0.participantID == p.id } && c != 0 ? "\(c)" : ""
         }
         input.sitOut = sorted.map { session.sitOutID(in: $0) }
+        input.tieOrder = sorted.map { round in
+            let pts = round.points.filter { $0.rank > 0 }
+            let key: (PlayerRoundPoint) -> Int = { isRaw ? ($0.rawScore ?? Int.min) : $0.point }
+            let hasTie = Dictionary(grouping: pts, by: key).values.contains { $0.count > 1 }
+            guard hasTie else { return [] }
+            return pts.sorted { $0.rank < $1.rank }.map(\.participantID)
+        }
         input.normalize(playerCount: n)
         if session.isRotation { input.fillDefaultSitOut(participants: participants) }
         return input
@@ -119,6 +165,7 @@ enum RoundPersistence {
                            yakitori: [Bool],
                            busters: [UUID?],
                            sitOut: UUID? = nil,
+                           tieOrder: [UUID] = [],
                            session: TableSession) -> [RoundSettlement]? {
         guard session.inputMode == .rawScore else { return nil }
         let participants = session.participants
@@ -131,7 +178,8 @@ enum RoundPersistence {
         let rule = session.rule
         guard ScoreCalculator.isRawRoundBalanced(scores, rule: rule, playerCount: active.count) else { return nil }
         let activeIDs = Set(active.map { participants[$0].id })
-        return ScoreCalculator.settle(participantIDs: active.map { participants[$0].id },
+        let activeIDList = active.map { participants[$0].id }
+        return ScoreCalculator.settle(participantIDs: activeIDList,
                                       rawScores: scores,
                                       yakitoriFlags: active.map { $0 < yakitori.count ? yakitori[$0] : false },
                                       busterIDs: active.map { i -> UUID? in
@@ -139,6 +187,7 @@ enum RoundPersistence {
                                           guard i < busters.count, let b = busters[i], activeIDs.contains(b) else { return nil }
                                           return b
                                       },
+                                      tiePriority: tiePriority(tieOrder: tieOrder, ids: activeIDList),
                                       rule: rule)
     }
 
@@ -149,13 +198,14 @@ enum RoundPersistence {
                        yakitori: [Bool],
                        busters: [UUID?],
                        sitOut: UUID? = nil,
+                       tieOrder: [UUID] = [],
                        session: TableSession) -> [PlayerRoundPoint] {
         let participants = session.participants
         let active = activeIndices(sitOut: sitOut, session: session)
 
         if session.inputMode == .rawScore {
             let settled = settlement(row: row, yakitori: yakitori, busters: busters,
-                                     sitOut: sitOut, session: session)
+                                     sitOut: sitOut, tieOrder: tieOrder, session: session)
             return active.map { i in
                 let raw = i < row.count ? Int(row[i]) : nil
                 let s = settled?.first { $0.participantID == participants[i].id }
@@ -170,9 +220,10 @@ enum RoundPersistence {
         }
 
         let vals = active.map { c -> Int in c < row.count ? (Int(row[c]) ?? 0) : 0 }
-        let order = vals.indices.sorted { vals[$0] > vals[$1] }
+        // 同点は tieOrder（なければ席順＝上家が上）で着順を決める。
+        let finish = finishingOrder(row: row, sitOut: sitOut, tieOrder: tieOrder, session: session)
         var rankOf = Array(repeating: 0, count: vals.count)
-        for (pos, idx) in order.enumerated() { rankOf[idx] = pos + 1 }
+        for (pos, col) in finish.enumerated() { if let k = active.firstIndex(of: col) { rankOf[k] = pos + 1 } }
         return active.indices.map { k in
             PlayerRoundPoint(participantID: participants[active[k]].id,
                              rank: rankOf[k], point: vals[k], isAutoCalculated: false)
@@ -198,6 +249,7 @@ enum RoundPersistence {
                              yakitori: input.yakitori[i],
                              busters: input.busters[i],
                              sitOut: input.sitOut[i],
+                             tieOrder: input.tieOrder[i],
                              session: session)
             // ポイント入力でも、CSV取り込みなどで素点を持っている回戦がある。
             // ポイントが変わっていない人の素点は消さずに残す（トビ率などの集計に使うため）。
