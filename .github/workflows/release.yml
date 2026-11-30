@@ -13,14 +13,20 @@ name: release-testflight
 # 事前にブラウザで1回だけ: App Store Connect にアプリ枠(Bundle ID com.beqd1106.scoresheet)を作成済み。
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "production = スコアシート本体 / beta = テスト専用のスコアシートβ（別アプリ・別データ）"
+        type: choice
+        default: production
+        options: [production, beta]
 
 env:
   APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
   APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.ASC_KEY_ID }}
   APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.ASC_KEY_P8 }}
   CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
-  BUNDLE_ID: com.beqd1106.scoresheet
+  BUNDLE_ID: ${{ inputs.variant == 'beta' && 'com.beqd1106.scoresheet.beta' || 'com.beqd1106.scoresheet' }}
 
 jobs:
   release:
@@ -50,6 +56,12 @@ jobs:
       - name: Generate Xcode project (build number = run number)
         run: |
           sed -i '' -E "s/CURRENT_PROJECT_VERSION: \"[0-9]+\"/CURRENT_PROJECT_VERSION: \"${{ github.run_number }}\"/" project.yml
+          if [ "${{ inputs.variant }}" = "beta" ]; then
+            # テスト専用の別アプリ（スコアシートβ）。本体とは別アプリなのでデータも別になる。
+            sed -i '' -E 's/PRODUCT_BUNDLE_IDENTIFIER: com\.beqd1106\.scoresheet$/PRODUCT_BUNDLE_IDENTIFIER: com.beqd1106.scoresheet.beta/' project.yml
+            sed -i '' -E 's/CFBundleDisplayName: スコアシート$/CFBundleDisplayName: スコアシートβ/' project.yml
+            grep -nE "PRODUCT_BUNDLE_IDENTIFIER|CFBundleDisplayName" project.yml
+          fi
           xcodegen generate
 
       - name: Initialize keychain
