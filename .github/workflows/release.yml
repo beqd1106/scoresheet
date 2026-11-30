@@ -31,9 +31,13 @@ jobs:
 
       - name: Select latest Xcode
         run: |
-          LATEST=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          # 2027年4月から iOS 27 SDK(Xcode 27)以降が必須。入っていれば正式版の Xcode 27 以降を優先し、なければ 26 を使う。
+          ls -d /Applications/Xcode*.app || true
+          LATEST=$(ls -d /Applications/Xcode_2[7-9]*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -z "$LATEST" ]; then LATEST=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1); fi
           if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST"; fi
           xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
 
       - name: Install XcodeGen
         run: brew install xcodegen
