@@ -48,6 +48,16 @@ struct TableScoreView: View {
 
     private struct TieSheetTarget: Identifiable { let id: Int }
 
+    /// 「誰が飛ばした？」を聞いている回戦とプレイヤー。
+    private struct BusterAskTarget: Identifiable {
+        let round: Int
+        let player: Int
+        var id: String { "\(round)-\(player)" }
+    }
+    @State private var busterAsk: BusterAskTarget?
+    /// 一度聞いたトビ（「あとで」を選んだものを何度も聞かないため）。回戦ID＋プレイヤーIDで覚える。
+    @State private var askedBusters: Set<String> = []
+
     /// 入力欄の位置。
     private enum FocusTarget: Hashable {
         case cell(Int, Int)
@@ -549,6 +559,13 @@ struct TableScoreView: View {
         }
         .background(Theme.card)
         .sheet(item: $tieSheet) { t in tieSheetView(t.id) }
+        .sheet(item: $busterAsk) { t in busterAskSheet(t) }
+        // 回戦の入力を終えて別の行へ移ったら、トビがあれば「誰が飛ばした？」を聞く。
+        .onChange(of: focus) { old, new in
+            guard case .cell(let r, _)? = old else { return }
+            if case .cell(let nr, _)? = new, nr == r { return }
+            askBusterIfNeeded(r)
+        }
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: Radius.small, bottomTrailingRadius: Radius.small))
         .overlay(
             UnevenRoundedRectangle(bottomLeadingRadius: Radius.small, bottomTrailingRadius: Radius.small)
@@ -939,6 +956,71 @@ struct TableScoreView: View {
     private func setBuster(_ r: Int, _ c: Int, _ id: UUID?) {
         guard r < busters.count, c < busters[r].count else { return }
         busters[r][c] = id
+    }
+
+    /// 回戦を入れ終えたとき、まだ決めていないトビがあれば「誰が飛ばした？」を開く。
+    private func askBusterIfNeeded(_ r: Int) {
+        guard isRaw, rule.tobiEnabled, rule.tobiPayee == .buster, rule.tobiAskBuster,
+              busterAsk == nil, r < rows.count,
+              rowFilledCount(r) == activeColumns(r).count else { return }
+        guard let c = pendingBusterIndices(r).first(where: { !askedBusters.contains(askKey(r, $0)) }) else { return }
+        askedBusters.insert(askKey(r, c))
+        busterAsk = BusterAskTarget(round: r, player: c)
+    }
+
+    private func askKey(_ r: Int, _ c: Int) -> String { "\(r)-\(participants[c].id.uuidString)" }
+
+    /// 「誰が飛ばした？」のシート。名前を押せば決まり、同じ回戦にほかのトビがいれば続けて聞く。
+    private func busterAskSheet(_ t: BusterAskTarget) -> some View {
+        let r = t.round, c = t.player
+        let candidates = Array(participants.enumerated()).filter { $0.offset != c && !isSitOut(r, $0.offset) }
+        return NavigationStack {
+            VStack(alignment: .leading, spacing: Space.lg) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text("\(r + 1)回戦でトビ")
+                        .font(AppFont.body(13, weight: .semibold)).foregroundStyle(Theme.accentRed)
+                    Text("\(c < n ? participants[c].name : "")を飛ばしたのは？")
+                        .font(AppFont.heading(22)).foregroundStyle(Theme.ink)
+                    Text("選んだ人がトビの罰符 \(rule.tobiPenalty)pt を受け取ります。")
+                        .font(AppFont.body(13)).foregroundStyle(Theme.inkSecond)
+                }
+                VStack(spacing: Space.sm) {
+                    ForEach(candidates, id: \.element.id) { _, p in
+                        Button {
+                            setBuster(r, c, p.id)
+                            busterAsk = nil
+                            // 同じ回戦にもう1人トビがいれば、閉じたあと続けて聞く。
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { askBusterIfNeeded(r) }
+                        } label: {
+                            HStack(spacing: Space.md) {
+                                PlayerDot(colorHex: p.colorHex, size: 12)
+                                Text(p.name).font(AppFont.body(17, weight: .semibold)).foregroundStyle(Theme.ink)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.inkFaint)
+                            }
+                            .padding(.horizontal, Space.lg).frame(height: 52)
+                            .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(Theme.card))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                                .stroke(Theme.rule, lineWidth: Theme.hairline))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Button { busterAsk = nil } label: {
+                    Text("あとで決める（それまではトップが受け取る）")
+                        .font(AppFont.body(14, weight: .semibold)).foregroundStyle(Theme.inkSecond)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+            }
+            .padding(Space.lg)
+            .background(NotePageBackground())
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
     }
 
     /// その回戦でトビになっている人の列番号。

@@ -114,8 +114,10 @@ struct GameRule: Codable, Equatable {
     var tobiEnabled: Bool = false
     var tobiPenalty: Int = 20           // 該当者が支払うポイント
     var tobiIncludesZero: Bool = false  // 0点ちょうどもトビとみなすか
-    var tobiPayee: PenaltyPayee = .top
+    var tobiPayee: PenaltyPayee = .buster
     var tobiUnit: PenaltyUnit = .pot
+    /// 「飛ばした人が受け取る」のとき、トビの回戦を入れ終えたら誰が飛ばしたかをその場で聞く。
+    var tobiAskBuster: Bool = true
 
     // MARK: ヤキトリ（1回も和了なし）
     var yakitoriEnabled: Bool = false
@@ -230,6 +232,7 @@ extension GameRule {
         tobiIncludesZero = try c.decodeIfPresent(Bool.self, forKey: .tobiIncludesZero) ?? d.tobiIncludesZero
         tobiPayee = try c.decodeIfPresent(PenaltyPayee.self, forKey: .tobiPayee) ?? d.tobiPayee
         tobiUnit = try c.decodeIfPresent(PenaltyUnit.self, forKey: .tobiUnit) ?? d.tobiUnit
+        tobiAskBuster = try c.decodeIfPresent(Bool.self, forKey: .tobiAskBuster) ?? d.tobiAskBuster
 
         yakitoriEnabled = try c.decodeIfPresent(Bool.self, forKey: .yakitoriEnabled) ?? d.yakitoriEnabled
         yakitoriPenalty = try c.decodeIfPresent(Int.self, forKey: .yakitoriPenalty) ?? d.yakitoriPenalty

@@ -83,13 +83,90 @@ final class LiveShareCenter: NSObject, ObservableObject {
         adv.delegate = self
         adv.startAdvertisingPeer()
         advertiser = adv
+        startHeartbeat()
+        updateIdleTimer()
     }
 
     /// 入力のたびに呼ぶ。共有中の卓でなければ何もしない。
+    /// 1文字ごとに丸ごと送ると送信待ちがたまって遅れるため、短い間隔でまとめて「最新だけ」を送る。
     func publish(_ session: TableSession) {
         guard hostingSessionID == session.id else { return }
         hostedSession = session
-        send(snapshotMessage(of: session), to: Array(connectedPeers))
+        guard publishTask == nil else { publishPending = true; return }
+        sendLatest()
+        publishTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self else { return }
+            self.publishTask = nil
+            if self.publishPending { self.publishPending = false; self.sendLatest() }
+        }
+    }
+
+    private var publishTask: Task<Void, Never>?
+    private var publishPending = false
+
+    private func sendLatest() {
+        guard let hosted = hostedSession, !connectedPeers.isEmpty else { return }
+        send(snapshotMessage(of: hosted), to: Array(connectedPeers))
+    }
+
+    // MARK: つながりの見張り
+    // 記録係は数秒おきに最新を送り直す（取りこぼしの回復と「生きている」合図を兼ねる）。
+    // 見る側はしばらく何も届かなければ切れたとみなし、つなぎ直す。
+
+    private var heartbeat: Task<Void, Never>?
+    private var lastReceivedAt = Date.distantPast
+    private var connectingSince = Date.distantPast
+
+    private func startHeartbeat() {
+        heartbeat?.cancel()
+        heartbeat = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.tick()
+            }
+        }
+    }
+
+    private func stopHeartbeat() {
+        heartbeat?.cancel()
+        heartbeat = nil
+    }
+
+    private func tick() {
+        if isHosting {
+            sendLatest()
+            return
+        }
+        guard let watching = watchingTableID, viewerState != .ended else { return }
+        let now = Date()
+        switch viewerState {
+        case .live where now.timeIntervalSince(lastReceivedAt) > 10:
+            // 合図が途切れた → 一度切ってつなぎ直す。
+            viewerState = .reconnecting
+            reconnect(to: watching)
+        case .connecting where now.timeIntervalSince(connectingSince) > 6,
+             .reconnecting where now.timeIntervalSince(connectingSince) > 6:
+            reconnect(to: watching)
+        default:
+            break
+        }
+    }
+
+    /// 見ている卓へつなぎ直す。古いつながりは捨てて新しく張る（半端な状態のまま待たない）。
+    private func reconnect(to tableID: UUID) {
+        guard let table = nearbyTables.first(where: { $0.id == tableID }) else { return }
+        mcSession?.disconnect()
+        connectedPeers.removeAll()
+        mcSession = makeSession()
+        connectingSince = Date()
+        invite(table.peerID)
+    }
+
+    /// 共有中・見ている間は画面を消さない（画面が消えると通信も止まり、つながりが切れるため）。
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = isHosting || watchingTableID != nil
     }
 
     func stopHosting() {
@@ -114,6 +191,11 @@ final class LiveShareCenter: NSObject, ObservableObject {
         hostedSession = nil
         hostingSessionID = nil
         viewerCount = 0
+        publishTask?.cancel()
+        publishTask = nil
+        publishPending = false
+        stopHeartbeat()
+        updateIdleTimer()
     }
 
     // MARK: - 見る側
@@ -137,7 +219,10 @@ final class LiveShareCenter: NSObject, ObservableObject {
         if watchingTableID != table.id { latest = nil }
         watchingTableID = table.id
         viewerState = .connecting
+        connectingSince = Date()
         invite(table.peerID)
+        startHeartbeat()
+        updateIdleTimer()
     }
 
     /// 見ている卓から抜けて一覧に戻る。
@@ -148,6 +233,8 @@ final class LiveShareCenter: NSObject, ObservableObject {
         watchingTableID = nil
         latest = nil
         viewerState = browser == nil ? .idle : .searching
+        stopHeartbeat()
+        updateIdleTimer()
     }
 
     func stopViewing() {
@@ -161,6 +248,8 @@ final class LiveShareCenter: NSObject, ObservableObject {
         watchingTableID = nil
         latest = nil
         viewerState = .idle
+        stopHeartbeat()
+        updateIdleTimer()
     }
 
     private var wentBackground = false
@@ -195,6 +284,9 @@ final class LiveShareCenter: NSObject, ObservableObject {
                 watchingTableID = watching
                 latest = keep
                 viewerState = state == .ended ? .ended : .reconnecting
+                connectingSince = Date()
+                startHeartbeat()
+                updateIdleTimer()
             }
         }
     }
@@ -202,14 +294,16 @@ final class LiveShareCenter: NSObject, ObservableObject {
     // MARK: - 内部
 
     private func makeSession() -> MCSession {
-        let s = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .required)
+        // 暗号化を必須にすると接続の確立が遅く、失敗もしやすい。送るのは卓の成績だけなので任意にする
+        // （.optional なら、暗号化必須の旧版とも互いにつながる）。
+        let s = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .optional)
         s.delegate = self
         return s
     }
 
     private func invite(_ peer: MCPeerID) {
         guard let s = mcSession else { return }
-        browser?.invitePeer(peer, to: s, withContext: nil, timeout: 15)
+        browser?.invitePeer(peer, to: s, withContext: nil, timeout: 8)
     }
 
     private func snapshotMessage(of session: TableSession) -> LiveMessage {
@@ -270,6 +364,9 @@ final class LiveShareCenter: NSObject, ObservableObject {
         switch message {
         case .snapshot(let snap):
             guard snap.session.id == watchingTableID else { return }
+            lastReceivedAt = Date()
+            // 送り直し（合図）で中身が同じなら、画面を作り直さない。
+            if let cur = latest, cur.session == snap.session, viewerState == .live { return }
             latest = snap
             viewerState = .live
         case .ended:
@@ -289,6 +386,7 @@ final class LiveShareCenter: NSObject, ObservableObject {
         // 見ていた卓がまた見つかった（記録係が共有を再開した等）なら自動でつなぐ。
         if watchingTableID == tableID, viewerState != .live {
             viewerState = latest == nil ? .connecting : .reconnecting
+            connectingSince = Date()
             invite(peer)
         }
     }

@@ -171,6 +171,18 @@ struct RuleEditor: View {
                         Text("トビにする").tag(true)
                     }
                     .pickerStyle(.segmented)
+                    if rule.tobiPayee == .buster {
+                        HairlineRule()
+                        Toggle(isOn: $rule.tobiAskBuster) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("入力したらその場で聞く").font(AppFont.body(14, weight: .semibold)).foregroundStyle(Theme.ink)
+                                Text("トビが出た回戦を入れ終えると「誰が飛ばした？」が開きます。オフにすると、回戦番号をタップして自分で選びます。")
+                                    .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .tint(Theme.accent)
+                    }
                 }
             }
 
@@ -235,7 +247,7 @@ struct RuleEditor: View {
                         }
                         .pickerStyle(.segmented)
                         Text(payee.wrappedValue == .buster
-                             ? "飛ばした人が受け取ります。誰が飛ばしたかは、各回戦で回戦番号をタップして名前で指定します（未指定のあいだはトップが受け取ります）。"
+                             ? "飛ばした人が受け取ります。決めるまでのあいだはトップが受け取る扱いで計算します。あとから回戦番号をタップしても変えられます。"
                              : payee.wrappedValue.displayName + "。")
                             .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
                     }
