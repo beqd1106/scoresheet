@@ -10,6 +10,10 @@ struct HistoryView: View {
     @State private var mode: Mode = .list
     @State private var toDelete: TableSession? = nil
     @State private var settingsTarget: TableSession? = nil
+    @State private var imageDay: ImageDay? = nil
+
+    /// 画像にする日（シートの item 用）。
+    struct ImageDay: Identifiable { let date: Date; let anchorID: UUID?; var id: Date { date } }
 
     private let cal = Calendar.current
     @State private var month = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date())) ?? Date()
@@ -48,6 +52,7 @@ struct HistoryView: View {
         .navigationTitle("過去のゲーム")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $settingsTarget) { GameSettingsSheet(session: $0) }
+        .sheet(item: $imageDay) { DayReportSheet(day: $0.date, anchorID: $0.anchorID) }
         .confirmationDialog("このゲームを削除しますか？", isPresented: Binding(
             get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }
         ), titleVisibility: .visible) {
@@ -76,6 +81,9 @@ struct HistoryView: View {
                         Button { settingsTarget = session } label: { Label("設定", systemImage: "gearshape") }.tint(Theme.accent)
                     }
                     .contextMenu {
+                        Button { imageDay = ImageDay(date: session.date, anchorID: session.id) } label: {
+                            Label("この日の成績を画像に", systemImage: "photo.on.rectangle")
+                        }
                         Button { settingsTarget = session } label: { Label("設定・タグを編集", systemImage: "gearshape") }
                         Button(role: .destructive) { toDelete = session } label: { Label("削除", systemImage: "trash") }
                     }
@@ -120,7 +128,19 @@ struct HistoryView: View {
                 // 選択日のゲーム
                 let dayGames = selectedDay.flatMap { sessionsByDay[$0] } ?? []
                 VStack(alignment: .leading, spacing: Space.md) {
-                    SectionLabel(text: selectedDayTitle)
+                    HStack(alignment: .firstTextBaseline) {
+                        SectionLabel(text: selectedDayTitle)
+                        Spacer()
+                        if let day = selectedDay, !dayGames.isEmpty {
+                            Button { imageDay = ImageDay(date: day, anchorID: nil) } label: {
+                                Label("この日を画像に", systemImage: "photo.on.rectangle")
+                                    .font(AppFont.body(13, weight: .semibold))
+                                    .padding(.horizontal, Space.md).padding(.vertical, 6)
+                                    .background(Capsule().fill(Theme.accent.opacity(0.1)))
+                            }
+                            .foregroundStyle(Theme.accent)
+                        }
+                    }
                     if dayGames.isEmpty {
                         Text("この日のゲームはありません。").font(AppFont.body(14)).foregroundStyle(Theme.inkSecond)
                     } else {

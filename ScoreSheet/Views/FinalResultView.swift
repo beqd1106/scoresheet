@@ -9,6 +9,7 @@ struct FinalResultView: View {
     @State private var vm: FinalResultViewModel
     @State private var shareItems: [Any] = []
     @State private var showShare = false
+    @State private var showDayImage = false
 
     init(session: TableSession, path: Binding<NavigationPath>) {
         self.session = session
@@ -72,6 +73,7 @@ struct FinalResultView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { copyText() } label: { Label("結果をコピー", systemImage: "doc.on.doc") }
+                    Button { shareText() } label: { Label("文字で共有", systemImage: "text.bubble") }
                     Button { exportCSV() } label: { Label("CSVで書き出す", systemImage: "tablecells") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -84,8 +86,8 @@ struct FinalResultView: View {
                     Label("同じ設定で再戦", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                Button { shareText() } label: {
-                    Label("結果を共有", systemImage: "square.and.arrow.up")
+                Button { showDayImage = true } label: {
+                    Label("画像で共有", systemImage: "photo.on.rectangle")
                 }
                 .buttonStyle(PrimaryButtonStyle())
             }
@@ -94,6 +96,9 @@ struct FinalResultView: View {
         }
         .sheet(isPresented: $showShare) {
             ShareSheet(items: shareItems)
+        }
+        .sheet(isPresented: $showDayImage) {
+            DayReportSheet(day: session.date, anchorID: session.id)
         }
     }
 

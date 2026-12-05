@@ -46,3 +46,12 @@ jobs:
             -destination "platform=iOS Simulator,OS=latest,name=${{ steps.sim.outputs.name }}" \
             CODE_SIGNING_ALLOWED=NO \
             test
+
+      # 成績画像の見本（DayReportRenderTests が書き出す）を取り出せるようにする。
+      - name: Upload preview images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: previews
+          path: ~/scoresheet-previews/*.png
+          if-no-files-found: ignore
