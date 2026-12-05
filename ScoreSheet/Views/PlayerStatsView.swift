@@ -11,6 +11,8 @@ struct StatsFilterBar: View {
     var tags: [String] = []
     /// メンツ選びの候補。空ならメンツの絞り込みは出さない。
     var candidates: [Participant] = []
+    /// よく打つ顔ぶれ（メンツ選びでワンタップで選べる）。
+    var lineups: [(ids: [UUID], games: Int)] = []
 
     @State private var showMemberPicker = false
 
@@ -70,6 +72,7 @@ struct StatsFilterBar: View {
                         Button {
                             filter.tag = nil
                             filter.memberIDs = []
+                            filter.exactMembers = false
                         } label: {
                             Text("解除").font(AppFont.body(13, weight: .semibold)).foregroundStyle(Theme.inkSecond)
                                 .frame(minWidth: 44, minHeight: 32)
@@ -80,7 +83,11 @@ struct StatsFilterBar: View {
             }
         }
         .sheet(isPresented: $showMemberPicker) {
-            MemberPickerSheet(candidates: candidates, selected: filter.memberIDs) { filter.memberIDs = $0 }
+            MemberPickerSheet(candidates: candidates, lineups: lineups,
+                              selected: filter.memberIDs, exact: filter.exactMembers) { ids, exact in
+                filter.memberIDs = ids
+                filter.exactMembers = exact && !ids.isEmpty
+            }
                 .presentationDetents([.medium, .large])
         }
     }
@@ -88,7 +95,8 @@ struct StatsFilterBar: View {
     private var memberLabel: String {
         guard !filter.memberIDs.isEmpty else { return "メンツ：全員" }
         let names = filter.memberIDs.compactMap { id in candidates.first { $0.id == id }?.name }
-        return names.count <= 3 ? names.joined(separator: "・") : "\(names.prefix(2).joined(separator: "・"))ほか\(names.count - 2)人"
+        let base = names.count <= 3 ? names.joined(separator: "・") : "\(names.prefix(2).joined(separator: "・"))ほか\(names.count - 2)人"
+        return filter.exactMembers ? base + "だけ" : base
     }
 
     private func pill(text: String, icon: String?, active: Bool) -> some View {
@@ -107,25 +115,77 @@ struct StatsFilterBar: View {
 
 // MARK: - メンツ選び
 
-/// 集計に使うメンツを選ぶ。選んだ全員が入っているゲームだけを数える。
+/// 集計に使うメンツを選ぶ。「全員を含む」か「この顔ぶれだけ」かも選べる。
 struct MemberPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     let candidates: [Participant]
-    let onDone: ([UUID]) -> Void
+    var lineups: [(ids: [UUID], games: Int)] = []
+    let onDone: ([UUID], Bool) -> Void
     @State private var picked: [UUID]
+    @State private var exact: Bool
 
-    init(candidates: [Participant], selected: [UUID], onDone: @escaping ([UUID]) -> Void) {
+    init(candidates: [Participant], lineups: [(ids: [UUID], games: Int)] = [],
+         selected: [UUID], exact: Bool = false, onDone: @escaping ([UUID], Bool) -> Void) {
         self.candidates = candidates
+        self.lineups = lineups
         self.onDone = onDone
         _picked = State(initialValue: selected)
+        _exact = State(initialValue: exact)
+    }
+
+    private func name(_ id: UUID) -> String { candidates.first { $0.id == id }?.name ?? "?" }
+
+    @ViewBuilder
+    private var lineupSection: some View {
+        let shown = lineups.filter { l in l.ids.allSatisfy { id in candidates.contains { $0.id == id } } }
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                SectionLabel(text: "よく打つ顔ぶれ", systemImage: "person.3")
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, l in
+                    let on = Set(picked) == Set(l.ids) && exact
+                    Button {
+                        picked = l.ids
+                        exact = true
+                    } label: {
+                        HStack(spacing: Space.sm) {
+                            Text(l.ids.map(name).joined(separator: "・"))
+                                .font(AppFont.body(14, weight: .semibold))
+                                .foregroundStyle(on ? Color.white : Theme.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: Space.sm)
+                            Text("\(l.games)ゲーム")
+                                .font(AppFont.number(12))
+                                .foregroundStyle(on ? Color.white.opacity(0.85) : Theme.inkSecond)
+                        }
+                        .padding(.horizontal, Space.md)
+                        .frame(minHeight: 44)
+                        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                            .fill(on ? Theme.accent : Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                            .stroke(on ? Color.clear : Theme.rule, lineWidth: Theme.hairline))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.md) {
-                    Text("選んだ人が全員そろったゲームだけを集計して、その人たちの成績を並べます。")
+                    lineupSection
+                    Picker("数え方", selection: $exact) {
+                        Text("全員を含むゲーム").tag(false)
+                        Text("この顔ぶれだけ").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    Text(exact
+                         ? "選んだ人だけで打ったゲームを集計します（ほかの人が入ったゲームは数えません）。"
+                         : "選んだ人が全員そろったゲームを集計します（ほかの人が入っていても数えます）。")
                         .font(AppFont.body(13)).foregroundStyle(Theme.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
                     VStack(spacing: 0) {
                         ForEach(Array(candidates.enumerated()), id: \.element.id) { idx, p in
                             if idx > 0 { HairlineRule().padding(.leading, Space.lg) }
@@ -159,7 +219,7 @@ struct MemberPickerSheet: View {
                     Button("全員") { picked = [] }.disabled(picked.isEmpty)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("決定") { onDone(picked); dismiss() }
+                    Button("決定") { onDone(picked, exact); dismiss() }
                 }
             }
         }
@@ -176,7 +236,11 @@ struct PlayerStatsListView: View {
     @Query(sort: \TableSession.date, order: .reverse) private var sessions: [TableSession]
     @Query(sort: \Player.createdAt) private var players: [Player]
     @State private var filter: StatsFilter
+    @AppStorage("stats.metric") private var metricRaw = StatsMetric.grandTotal.rawValue
+    @State private var descending = true
     private let title: String
+
+    private var metric: StatsMetric { StatsMetric(rawValue: metricRaw) ?? .grandTotal }
 
     /// - Parameters:
     ///   - initialFilter: タグ別成績・最終結果から開くときの絞り込み
@@ -194,7 +258,10 @@ struct PlayerStatsListView: View {
     var body: some View {
         let allGames = games
         let stats = PlayerStatsCalculator.aggregate(games: allGames, filter: filter, roster: roster)
-        let gameCount = allGames.filter { filter.includes($0) && !$0.rounds.isEmpty }.count
+        let included = allGames.filter { filter.includes($0) && !$0.rounds.isEmpty }
+        let gameCount = included.count
+        let mixed = filter.gameType == nil && Set(included.map(\.gameType)).count > 1
+        let ranked = StatsMetric.ranked(stats, by: metric, descending: descending)
 
         ScrollView {
             VStack(alignment: .leading, spacing: Space.lg) {
@@ -202,7 +269,9 @@ struct PlayerStatsListView: View {
                                years: PlayerStatsCalculator.availableYears(allGames),
                                tags: PlayerStatsCalculator.availableTags(allGames),
                                candidates: PlayerStatsCalculator.memberCandidates(
-                                   allGames, roster: players.map { ($0.id, $0.name, $0.colorHex) }))
+                                   allGames, roster: players.map { ($0.id, $0.name, $0.colorHex) }),
+                               lineups: PlayerStatsCalculator.frequentLineups(allGames))
+                if !stats.isEmpty { sortBar }
 
                 if stats.isEmpty {
                     NoteCard {
@@ -215,13 +284,19 @@ struct PlayerStatsListView: View {
                                   systemImage: "person.crop.rectangle.stack")
                     }
                 } else {
-                    Text(filter.memberIDs.isEmpty
-                         ? "\(gameCount)ゲームを集計・総合ポイント順"
-                         : "このメンツがそろった\(gameCount)ゲームを集計・総合ポイント順")
+                    Text((filter.memberIDs.isEmpty
+                          ? "\(gameCount)ゲームを集計"
+                          : (filter.exactMembers ? "この顔ぶれだけの\(gameCount)ゲームを集計" : "このメンツがそろった\(gameCount)ゲームを集計"))
+                         + "・\(metric.title)の\(descending ? "高い" : "低い")順")
                         .font(AppFont.body(13)).foregroundStyle(Theme.inkSecond)
+                    if mixed {
+                        Label("三麻と四麻をまとめています。順位やラス率は、種別を分けると比べやすくなります。", systemImage: "info.circle")
+                            .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     VStack(spacing: Space.md) {
-                        ForEach(Array(stats.enumerated()), id: \.element.id) { idx, s in
+                        ForEach(Array(ranked.main.enumerated()), id: \.element.id) { idx, s in
                             NavigationLink {
                                 PlayerStatsDetailView(playerID: s.id, initialFilter: filter)
                             } label: {
@@ -229,6 +304,25 @@ struct PlayerStatsListView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                    }
+
+                    if !ranked.reference.isEmpty {
+                        VStack(alignment: .leading, spacing: Space.md) {
+                            SectionLabel(text: "参考（回数が少ない人）", systemImage: "hourglass")
+                            Text(metric.minimumSample > 0
+                                 ? "\(metric.title)は、\(metric.minimumSample)\(metric.sampleUnit)以上の人だけを順位に入れています。"
+                                 : "この指標を出せる記録がない人です。")
+                                .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                            ForEach(ranked.reference) { s in
+                                NavigationLink {
+                                    PlayerStatsDetailView(playerID: s.id, initialFilter: filter)
+                                } label: {
+                                    row(rank: nil, s)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, Space.sm)
                     }
                 }
             }
@@ -239,34 +333,119 @@ struct PlayerStatsListView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func row(rank: Int, _ s: PlayerStats) -> some View {
-        NoteCard {
+    // MARK: 並べ替え
+
+    private var sortBar: some View {
+        HStack(spacing: Space.sm) {
+            Menu {
+                ForEach(StatsMetric.Group.allCases, id: \.self) { g in
+                    Section(g.rawValue) {
+                        ForEach(StatsMetric.allCases.filter { $0.group == g }) { m in
+                            Button {
+                                metricRaw = m.rawValue
+                                descending = m.higherIsBetter
+                            } label: {
+                                if m == metric { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 11, weight: .semibold))
+                    Text("並べ替え：\(metric.title)").font(AppFont.body(13, weight: .semibold)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, Space.md)
+                .frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: Radius.small).fill(Theme.accent.opacity(0.10)))
+            }
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { descending.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: descending ? "arrow.down" : "arrow.up").font(.system(size: 11, weight: .bold))
+                    Text(descending ? "高い順" : "低い順").font(AppFont.body(13, weight: .semibold))
+                }
+                .foregroundStyle(Theme.inkSecond)
+                .padding(.horizontal, Space.md)
+                .frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: Radius.small).fill(Theme.sunken))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(descending ? "高い順。押すと低い順" : "低い順。押すと高い順")
+        }
+        .onAppear { if metric != .grandTotal { descending = metric.higherIsBetter } }
+    }
+
+    /// 行の下に並べる小さな成績。並べ替えに使っている指標は上の大きな数字と重なるので外す。
+    private func cells(_ s: PlayerStats) -> [(String, String)] {
+        var list: [(StatsMetric?, String, String)] = [
+            (.grandTotal, "総合", s.grandTotal.signedPointString),
+            (nil, "回戦", "\(s.rounds)"),
+            (.averageRank, "平均順位", String(format: "%.2f", s.averageRank)),
+            (.topRate, "トップ率", s.topRate.percentString),
+            (.lastRate, "ラス率", s.lastRate.percentString),
+        ]
+        list.removeAll { $0.0 == metric }
+        return Array(list.prefix(4)).map { ($0.1, $0.2) }
+    }
+
+    private func row(rank: Int?, _ s: PlayerStats) -> some View {
+        let value = metric.value(s)
+        return NoteCard {
             VStack(spacing: Space.md) {
                 HStack(spacing: Space.md) {
-                    RankBadge(rank: rank, size: 28)
+                    if let rank {
+                        RankBadge(rank: rank, size: 28)
+                    } else {
+                        Image(systemName: "minus")
+                            .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.inkFaint)
+                            .frame(width: 28, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.sunken))
+                    }
                     PlayerDot(colorHex: s.colorHex, size: 11)
                     Text(s.name)
                         .font(AppFont.body(17, weight: .semibold)).foregroundStyle(Theme.ink)
                         .lineLimit(1)
                     Spacer(minLength: Space.sm)
-                    Text(s.grandTotal.signedPointString)
-                        .font(AppFont.number(22, weight: .bold))
-                        .foregroundStyle(Theme.pointColor(s.grandTotal))
-                        .lineLimit(1).minimumScaleFactor(0.6)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(metric.display(s))
+                            .font(AppFont.number(22, weight: .bold))
+                            .foregroundStyle(metricColor(s, value))
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                        if metric != .grandTotal {
+                            Text(metric.sampleText(s))
+                                .font(AppFont.number(11)).foregroundStyle(Theme.inkFaint)
+                                .lineLimit(1)
+                        }
+                    }
+                    .layoutPriority(1)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.inkFaint)
                 }
                 HairlineRule()
                 HStack {
-                    StatCell(title: "回戦", value: "\(s.rounds)")
-                    StatDivider()
-                    StatCell(title: "平均順位", value: String(format: "%.2f", s.averageRank))
-                    StatDivider()
-                    StatCell(title: "トップ率", value: s.topRate.percentString)
-                    StatDivider()
-                    StatCell(title: "ラス率", value: s.lastRate.percentString)
+                    ForEach(Array(cells(s).enumerated()), id: \.offset) { i, c in
+                        if i > 0 { StatDivider() }
+                        StatCell(title: c.0, value: c.1)
+                    }
                 }
             }
+        }
+        .opacity(rank == nil ? 0.75 : 1)
+    }
+
+    /// ポイント系は符号の色、それ以外は黒。
+    private func metricColor(_ s: PlayerStats, _ value: Double?) -> Color {
+        guard let value else { return Theme.inkFaint }
+        switch metric {
+        case .grandTotal, .averageRoundPoint, .averageGrand, .chip:
+            return value > 0 ? Theme.positive : (value < 0 ? Theme.negative : Theme.inkFaint)
+        default:
+            return Theme.ink
         }
     }
 }
@@ -305,11 +484,13 @@ struct PlayerStatsDetailView: View {
                                years: PlayerStatsCalculator.availableYears(allGames),
                                tags: PlayerStatsCalculator.availableTags(allGames),
                                candidates: PlayerStatsCalculator.memberCandidates(
-                                   allGames, roster: players.map { ($0.id, $0.name, $0.colorHex) }))
+                                   allGames, roster: players.map { ($0.id, $0.name, $0.colorHex) }),
+                               lineups: PlayerStatsCalculator.frequentLineups(allGames))
 
                 if let s = stats {
                     header(s)
                     kpiGrid(s)
+                    tagSection(allGames)
                     opponentSection(s)
                     rankSection(s)
                     trendSection(s)
@@ -372,30 +553,105 @@ struct PlayerStatsDetailView: View {
                 kpi("トップ率", s.topRate.percentString)
                 kpi("連対率", s.rentaiRate.percentString)
                 kpi("ラス率", s.lastRate.percentString)
-                kpi("トビ率", s.tobiRate?.percentString ?? "—")
+                kpi("平均pt（1回戦）", StatsMetric.averageRoundPoint.display(s))
+                kpi("平均総合（1ゲーム）", StatsMetric.averageGrand.display(s))
+                kpi("プラス率", StatsMetric.plusRate.display(s), sub: StatsMetric.plusRate.sampleText(s))
+                kpi("ヤキトリ率", StatsMetric.yakitoriRate.display(s),
+                    sub: s.yakitoriRounds > 0 ? StatsMetric.yakitoriRate.sampleText(s) : nil)
+                kpi("トビ率", s.tobiRate?.percentString ?? "—",
+                    sub: s.rawRounds > 0 ? StatsMetric.tobiRate.sampleText(s) : nil)
+                kpi("飛ばし率", StatsMetric.bustRate.display(s),
+                    sub: s.rawRounds > 0 ? StatsMetric.bustRate.sampleText(s) : nil)
                 kpi("平均素点", s.averageRawScore.map { "\($0)" } ?? "—")
             }
-            if s.rawRounds < s.rounds {
-                Text(s.rawRounds == 0
-                     ? "トビ率・平均素点は、素点の記録がある回戦だけで計算します（ポイント入力のゲームは対象外）。"
-                     : "トビ率・平均素点は、素点の記録がある\(s.rawRounds)回戦で計算しています。")
+            if s.rawRounds < s.rounds || s.yakitoriRounds < s.rawRounds {
+                Text("トビ率・飛ばし率・平均素点は素点の記録がある回戦だけ、ヤキトリ率は素点入力でヤキトリありのルールの回戦だけで計算します。")
                     .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func kpi(_ title: String, _ value: String) -> some View {
+    private func kpi(_ title: String, _ value: String, sub: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(AppFont.body(11)).foregroundStyle(Theme.inkFaint)
+                .lineLimit(1).minimumScaleFactor(0.7)
             Text(value)
                 .font(AppFont.number(18, weight: .semibold)).foregroundStyle(Theme.ink)
                 .lineLimit(1).minimumScaleFactor(0.6)
+            Text(sub ?? " ")
+                .font(AppFont.number(10)).foregroundStyle(Theme.inkFaint)
+                .lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.md)
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .stroke(Theme.rule, lineWidth: Theme.hairline))
+    }
+
+    // MARK: タグ別
+
+    /// タグごとに、この人の成績を並べて比べる（タグで絞り込んでいないときだけ）。
+    @ViewBuilder
+    private func tagSection(_ allGames: [StatsGame]) -> some View {
+        let tags = PlayerStatsCalculator.availableTags(allGames)
+        if filter.tag == nil, tags.count >= 1 {
+            let rows: [(String, PlayerStats)] = tags.compactMap { t in
+                var f = filter
+                f.tag = t
+                guard let st = PlayerStatsCalculator.aggregate(games: allGames, filter: f, roster: roster)
+                    .first(where: { $0.id == playerID }) else { return nil }
+                return (t, st)
+            }
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    SectionLabel(text: "タグ別", systemImage: "tag")
+                    VStack(spacing: 0) {
+                        HStack(spacing: Space.sm) {
+                            Text("タグ").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("回戦").frame(width: 40, alignment: .trailing)
+                            Text("平均順位").frame(width: 56, alignment: .trailing)
+                            Text("平均pt").frame(width: 56, alignment: .trailing)
+                            Text("ヤキトリ").frame(width: 56, alignment: .trailing)
+                        }
+                        .font(AppFont.body(10, weight: .semibold))
+                        .foregroundStyle(Theme.inkFaint)
+                        .padding(.horizontal, Space.lg)
+                        .padding(.vertical, Space.sm)
+                        ForEach(rows, id: \.0) { t, st in
+                            HairlineRule().padding(.leading, Space.lg)
+                            Button { withAnimation(.easeOut(duration: 0.2)) { filter.tag = t } } label: {
+                                HStack(spacing: Space.sm) {
+                                    Text(t)
+                                        .font(AppFont.body(14, weight: .semibold)).foregroundStyle(Theme.ink)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text("\(st.rounds)").frame(width: 40, alignment: .trailing)
+                                    Text(String(format: "%.2f", st.averageRank)).frame(width: 56, alignment: .trailing)
+                                    Text(StatsMetric.averageRoundPoint.display(st))
+                                        .foregroundStyle(Theme.pointColor(Int((st.averageRoundPoint ?? 0).rounded())))
+                                        .frame(width: 56, alignment: .trailing)
+                                    Text(st.yakitoriRate?.percentString ?? "—").frame(width: 56, alignment: .trailing)
+                                }
+                                .font(AppFont.number(13, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .padding(.horizontal, Space.lg)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(Theme.card))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                        .stroke(Theme.rule, lineWidth: Theme.hairline))
+                    Text("タグを押すと、そのタグだけの成績に切り替わります。")
+                        .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                }
+            }
+        }
     }
 
     // MARK: 同卓した相手

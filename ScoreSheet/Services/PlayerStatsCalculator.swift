@@ -17,6 +17,8 @@ struct StatsGame: Identifiable, Equatable {
     var roundPointTotals: [UUID: Int]
     var chipCounts: [UUID: Int]
     var tags: [String] = []
+    /// ヤキトリを記録できたゲームか（素点入力で、ルールにヤキトリがある）。
+    var yakitoriTracked: Bool = false
 }
 
 extension StatsGame {
@@ -35,6 +37,7 @@ extension StatsGame {
         chipCounts = Dictionary(session.participants.map { ($0.id, session.chipCount(for: $0.id)) },
                                 uniquingKeysWith: { a, _ in a })
         tags = session.tags
+        yakitoriTracked = session.inputMode == .rawScore && session.rule.yakitoriEnabled
     }
 }
 
@@ -45,6 +48,8 @@ struct StatsFilter: Equatable {
     var tag: String? = nil          // nil = タグを問わない
     /// メンツ。空なら全員。指定した全員が入っているゲームだけを数え、成績もこの人たちだけ出す。
     var memberIDs: [UUID] = []
+    /// true なら「この顔ぶれだけ」（ほかの人が入ったゲームは数えない）。
+    var exactMembers: Bool = false
 
     func includes(_ game: StatsGame, calendar: Calendar = .current) -> Bool {
         if let gameType, game.gameType != gameType { return false }
@@ -53,6 +58,7 @@ struct StatsFilter: Equatable {
         if !memberIDs.isEmpty {
             let ids = Set(game.participants.map(\.id))
             if !memberIDs.allSatisfy(ids.contains) { return false }
+            if exactMembers && ids != Set(memberIDs) { return false }
         }
         return true
     }
@@ -111,6 +117,13 @@ struct PlayerStats: Identifiable, Equatable {
     var rawRounds = 0
     var rawScoreSum = 0
     var tobiCount = 0
+    /// 飛ばした回数（「飛ばした人」の記録がある回戦だけ）。
+    var bustCount = 0
+    /// ヤキトリを記録できた回戦の数と、ヤキトリになった回数。
+    var yakitoriRounds = 0
+    var yakitoriCount = 0
+    /// 総合ポイントがプラスで終わったゲーム数。
+    var plusGames = 0
 
     var bestRoundPoint: Int? = nil
     var worstRoundPoint: Int? = nil
@@ -143,6 +156,17 @@ struct PlayerStats: Identifiable, Equatable {
     /// 素点の記録がない（ポイント入力だけ）の場合は nil。
     var tobiRate: Double? { rawRounds == 0 ? nil : Double(tobiCount) / Double(rawRounds) }
     var averageRawScore: Int? { rawRounds == 0 ? nil : Int((Double(rawScoreSum) / Double(rawRounds)).rounded()) }
+
+    /// ヤキトリを記録できた回戦がなければ nil（0% と区別する）。
+    var yakitoriRate: Double? { yakitoriRounds == 0 ? nil : Double(yakitoriCount) / Double(yakitoriRounds) }
+    /// 飛ばした割合（素点の記録がある回戦あたり）。
+    var bustRate: Double? { rawRounds == 0 ? nil : Double(bustCount) / Double(rawRounds) }
+    /// 1回戦あたりの対局ポイント（入力した値の平均）。
+    var averageRoundPoint: Double? { rounds == 0 ? nil : Double(roundPointTotal) / Double(rounds) }
+    /// 1ゲームあたりの総合ポイント。
+    var averageGrand: Double? { games == 0 ? nil : Double(grandTotal) / Double(games) }
+    /// 総合ポイントがプラスで終わったゲームの割合。
+    var plusRate: Double? { games == 0 ? nil : Double(plusGames) / Double(games) }
 
     var bestGame: PlayerGameRecord? { history.max { $0.grandTotal < $1.grandTotal } }
     var worstGame: PlayerGameRecord? { history.min { $0.grandTotal < $1.grandTotal } }
@@ -183,6 +207,7 @@ enum PlayerStatsCalculator {
                 let gameRank = game.gameRanks[p.id] ?? 0
                 s.games += 1
                 if gameRank == 1 { s.gameTops += 1 }
+                if grand > 0 { s.plusGames += 1 }
                 s.grandTotal += grand
                 s.roundPointTotal += game.roundPointTotals[p.id] ?? 0
                 s.chipCount += game.chipCounts[p.id] ?? 0
@@ -198,7 +223,12 @@ enum PlayerStatsCalculator {
                         s.rawRounds += 1
                         s.rawScoreSum += raw
                         if raw < 0 { s.tobiCount += 1 }
+                        if game.yakitoriTracked {
+                            s.yakitoriRounds += 1
+                            if entry.isYakitori == true { s.yakitoriCount += 1 }
+                        }
                     }
+                    s.bustCount += round.filter { $0.participantID != p.id && $0.busterID == p.id }.count
                 }
 
                 // 同卓した相手ごとの集計
@@ -256,6 +286,21 @@ enum PlayerStatsCalculator {
         var counts: [String: Int] = [:]
         for g in games { for t in Set(g.tags) { counts[t, default: 0] += 1 } }
         return counts.sorted { a, b in a.value != b.value ? a.value > b.value : a.key < b.key }.map(\.key)
+    }
+
+    /// よく打つ顔ぶれ（ゲーム数の多い順）。2ゲーム以上そろった顔ぶれだけ。
+    static func frequentLineups(_ games: [StatsGame], limit: Int = 3) -> [(ids: [UUID], games: Int)] {
+        var counts: [Set<UUID>: Int] = [:]
+        var order: [Set<UUID>: [UUID]] = [:]
+        for g in games where !g.rounds.isEmpty {
+            let key = Set(g.participants.map(\.id))
+            counts[key, default: 0] += 1
+            if order[key] == nil { order[key] = g.participants.map(\.id) }
+        }
+        return counts.filter { $0.value >= 2 }
+            .sorted { $0.value > $1.value }
+            .prefix(limit)
+            .map { (ids: order[$0.key] ?? Array($0.key), games: $0.value) }
     }
 
     /// メンツ選びの候補（記録に出てくる人だけ）。名簿の人を名簿順に先に、名簿にいない人を後ろに並べる。
