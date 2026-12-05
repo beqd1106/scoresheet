@@ -167,16 +167,28 @@ private struct QRScannerView: UIViewControllerRepresentable {
             preview?.frame = view.bounds
         }
 
+        /// 開始と停止は必ずこの順番どおりに実行する（閉じたあとにカメラが動き続けないように）。
+        private let cameraQueue = DispatchQueue(label: "scoresheet.qr.camera")
+        private var wantsRunning = false
+
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
-            let s = session
-            DispatchQueue.global(qos: .userInitiated).async { if !s.isRunning { s.startRunning() } }
+            setRunning(true)
         }
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            setRunning(false)
+        }
+
+        private func setRunning(_ on: Bool) {
+            wantsRunning = on
             let s = session
-            DispatchQueue.global(qos: .userInitiated).async { if s.isRunning { s.stopRunning() } }
+            cameraQueue.async { [weak self] in
+                let want = DispatchQueue.main.sync { self?.wantsRunning ?? false }
+                if want && !s.isRunning { s.startRunning() }
+                if !want && s.isRunning { s.stopRunning() }
+            }
         }
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],

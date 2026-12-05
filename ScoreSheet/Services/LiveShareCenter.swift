@@ -21,6 +21,10 @@ final class LiveShareCenter: NSObject, ObservableObject {
     nonisolated static let serviceType = "scoresheet-live"
     /// 通信内容の版。互いに読めなくなる変更をしたときだけ上げる（違う版の卓は一覧に出さない）。
     nonisolated static let protocolVersion = "1"
+    /// PIN をかけた卓だけはこの版で知らせる。PIN を知らない前の版のアプリには一覧に出さない
+    /// （出すと、入れないのにつなぎ直しを繰り返してしまうため）。
+    nonisolated static let lockedProtocolVersion = "2"
+    nonisolated static let readableVersions: Set<String> = [protocolVersion, lockedProtocolVersion]
 
     // MARK: 記録係の状態
 
@@ -34,8 +38,9 @@ final class LiveShareCenter: NSObject, ObservableObject {
     private var hostRev = 1
     private var hostKey = ""
     private var hostPinHash: String?
-    /// 参加を断る相手（つながった直後に「だめ」と伝えて切る）。
-    private var deniedPeers: Set<MCPeerID> = []
+    /// 参加を認めた相手。最新を送るのはこの人たちだけ（認めていない相手には、つながっても「だめ」と伝えて切る）。
+    /// 共有を続けているあいだは減らさない（切れた通知が前後しても、認めた人を取りこぼさない・認めていない人に送らない）。
+    private var authorizedPeers: Set<MCPeerID> = []
     private var recentFailures: [Date] = []
 
     // MARK: 見る側の状態
@@ -128,7 +133,7 @@ final class LiveShareCenter: NSObject, ObservableObject {
         hostPinHash = secrets.pinHash
         hostPIN = secrets.pin
         joinURL = LiveJoin.url(tableID: session.id, key: secrets.key)
-        deniedPeers = []
+        authorizedPeers = []
         mcSession = makeSession()
         startAdvertising()
         startHeartbeat()
@@ -177,8 +182,8 @@ final class LiveShareCenter: NSObject, ObservableObject {
     private var publishTask: Task<Void, Never>?
     private var publishPending = false
 
-    /// 参加を認めた（断っていない）見る人。
-    private var viewers: [MCPeerID] { Array(connectedPeers.subtracting(deniedPeers)) }
+    /// 参加を認めた見る人（いまつながっている人だけ）。
+    private var viewers: [MCPeerID] { Array(connectedPeers.intersection(authorizedPeers)) }
 
     private func sendLatest(to peers: [MCPeerID]? = nil) {
         guard let hosted = hostedSession else { return }
@@ -323,7 +328,7 @@ final class LiveShareCenter: NSObject, ObservableObject {
             old?.disconnect()
         }
         connectedPeers.removeAll()
-        deniedPeers.removeAll()
+        authorizedPeers.removeAll()
         hostedSession = nil
         hostingSessionID = nil
         hostPIN = nil
@@ -512,6 +517,8 @@ final class LiveShareCenter: NSObject, ObservableObject {
             }
             startHeartbeat()
         } else if browser != nil {
+            // 背面にいる間に一覧が古くなっている（いなくなった卓に招待し続けない）。見つけ直してからつなぐ。
+            nearbyTables = []
             startBrowsing()
             guard let watching = watchingTableID, viewerState != .ended else { return }
             // まだ届いているなら何もしない。止まっていれば、すぐつなぎ直す。
@@ -561,7 +568,10 @@ final class LiveShareCenter: NSObject, ObservableObject {
             "g": session.displayTitle,
             "m": String(members.prefix(40)),
         ]
-        if locked { info["l"] = "1" }
+        if locked {
+            info["l"] = "1"
+            info["v"] = lockedProtocolVersion
+        }
         return info
     }
 
@@ -572,15 +582,17 @@ final class LiveShareCenter: NSObject, ObservableObject {
     private func decideInvitation(from peer: MCPeerID, context: Data?) -> Bool {
         guard mcSession != nil else { return false }
         let cred = context.flatMap { try? JSONDecoder().decode(LiveJoin.Credential.self, from: $0) }
-        if LiveJoin.isAllowed(cred, key: hostKey, pinHash: hostPinHash) {
-            deniedPeers.remove(peer)
-            return true
-        }
-        // PIN の総当たりを防ぐ：1分に5回をこえてまちがえたら、しばらくは黙って断る。
         let now = Date()
-        recentFailures = recentFailures.filter { now.timeIntervalSince($0) < 60 } + [now]
-        deniedPeers.insert(peer)
-        return recentFailures.count <= 5
+        recentFailures = recentFailures.filter { now.timeIntervalSince($0) < 60 }
+        // PIN の総当たりを防ぐ：1分に5回まちがえたら、しばらくは PIN では入れない（QR の合言葉は通す）。
+        let lockedOut = recentFailures.count >= 5
+        let viaKey = cred?.key == hostKey
+        if hostPinHash == nil || viaKey || (!lockedOut && LiveJoin.isAllowed(cred, key: hostKey, pinHash: hostPinHash)) {
+            authorizedPeers.insert(peer)
+        } else if !authorizedPeers.contains(peer) {
+            recentFailures.append(now)
+        }
+        return true
     }
 
     // MARK: イベント処理（MainActor）
@@ -591,7 +603,7 @@ final class LiveShareCenter: NSObject, ObservableObject {
         case .connected:
             connectedPeers.insert(peer)
             guard isHosting else { return }
-            if deniedPeers.contains(peer) {
+            if !authorizedPeers.contains(peer) {
                 send(.denied, to: [peer])
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 600_000_000)
@@ -604,7 +616,6 @@ final class LiveShareCenter: NSObject, ObservableObject {
         case .notConnected:
             connectedPeers.remove(peer)
             if isHosting {
-                deniedPeers.remove(peer)
                 viewerCount = viewers.count
             } else if let watching = watchingTableID, viewerState != .ended {
                 viewerState = latest == nil ? .connecting : .reconnecting
@@ -664,7 +675,7 @@ final class LiveShareCenter: NSObject, ObservableObject {
     }
 
     private func handleFound(_ peer: MCPeerID, info: [String: String]?) {
-        guard let info, info["v"] == Self.protocolVersion,
+        guard let info, let v = info["v"], Self.readableVersions.contains(v),
               let raw = info["t"], let tableID = UUID(uuidString: raw) else { return }
         let table = NearbyTable(id: tableID, peerID: peer,
                                 gameName: info["g"] ?? "",
@@ -786,11 +797,17 @@ extension LiveShareCenter: MCNearbyServiceAdvertiserDelegate {
 extension LiveShareCenter: MCNearbyServiceBrowserDelegate {
     nonisolated func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID,
                              withDiscoveryInfo info: [String: String]?) {
-        Task { @MainActor in self.handleFound(peerID, info: info) }
+        Task { @MainActor in
+            guard browser === self.browser else { return }   // 作り直す前の古い探索からの通知は無視
+            self.handleFound(peerID, info: info)
+        }
     }
 
     nonisolated func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
-        Task { @MainActor in self.handleLost(peerID) }
+        Task { @MainActor in
+            guard browser === self.browser else { return }
+            self.handleLost(peerID)
+        }
     }
 
     nonisolated func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: Error) {
