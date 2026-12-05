@@ -69,6 +69,7 @@ struct DayReport {
         for s in ordered {
             for p in s.participants where !order.contains(where: { $0.id == p.id }) { order.append(p) }
         }
+        order = Self.distinctColors(order)
 
         var roundPt: [UUID: Int] = [:]
         var chipPt: [UUID: Int] = [:]
@@ -157,6 +158,26 @@ struct DayReport {
         self.sessionBoundaries = boundaries
         self.tables = tables
     }
+
+    /// 同じ色の人がいたら、2人目からは空いている色に振り直す（グラフの線を見分けられるように）。
+    static func distinctColors(_ people: [Participant]) -> [Participant] {
+        var used: Set<String> = []
+        var out: [Participant] = []
+        for var p in people {
+            let key = p.colorHex.uppercased()
+            if used.contains(key) {
+                let free = Theme.playerPalette.first { !used.contains($0.uppercased()) }
+                    ?? Self.extraColors.first { !used.contains($0.uppercased()) }
+                if let free { p.colorHex = free }
+            }
+            used.insert(p.colorHex.uppercased())
+            out.append(p)
+        }
+        return out
+    }
+
+    /// 6色で足りないときの予備（落ち着いた色）。
+    static let extraColors = ["4A5568", "B4546E", "5B8C3A", "2B8BB0", "C2703D", "7A6BB8"]
 
     // MARK: 文字
 

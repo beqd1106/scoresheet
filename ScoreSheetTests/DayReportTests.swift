@@ -102,6 +102,16 @@ final class DayReportTests: XCTestCase {
         XCTAssertEqual(DayReportSheet.defaultSelection(all, anchorID: nil), Set(all.map(\.id)))
     }
 
+    func testSameColorsAreSpreadOut() {
+        // 名簿の色がみんな同じでも、グラフ用には別々の色になる
+        let s = SampleDataService.makeYonmaSample(a, b, c, d)
+        let report = DayReport(date: s.date, sessions: [s])
+        XCTAssertEqual(Set(report.standings.map { $0.colorHex.uppercased() }).count, 4)
+        // ちがう色の人はそのまま
+        let ps = [Participant(name: "x", colorHex: "E2413F"), Participant(name: "y", colorHex: "1F63E0")]
+        XCTAssertEqual(DayReport.distinctColors(ps).map(\.colorHex), ["E2413F", "1F63E0"])
+    }
+
     func testDayTitle() {
         var comps = DateComponents(); comps.year = 2026; comps.month = 12; comps.day = 5
         let date = Calendar(identifier: .gregorian).date(from: comps)!

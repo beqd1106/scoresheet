@@ -131,8 +131,8 @@ struct DayReportImageView: View {
                 Text(detail(s))
                     .font(AppFont.body(10.5))
                     .foregroundStyle(Theme.inkSecond)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Space.sm)
             Text(s.total.signedPointString)
@@ -155,6 +155,8 @@ struct DayReportImageView: View {
 
     // MARK: グラフ
 
+    private func colorHex(_ id: UUID) -> String? { report.standings.first { $0.id == id }?.colorHex }
+
     private var colorMap: [UUID: Color] {
         Dictionary(uniqueKeysWithValues: report.players.map { ($0.id, Color(hex: $0.colorHex)) })
     }
@@ -167,7 +169,7 @@ struct DayReportImageView: View {
                     .font(AppFont.label(12))
                     .foregroundStyle(Theme.inkSecond)
                 chart
-                    .frame(height: 190)
+                    .frame(height: Self.chartHeight)
             }
         }
     }
@@ -175,6 +177,7 @@ struct DayReportImageView: View {
     private var chart: some View {
         let colors = colorMap
         let ends = report.series.filter { $0.x == lastX }
+        let shift = labelOffsets(ends)
         return Chart {
             RuleMark(y: .value("0", 0))
                 .foregroundStyle(Theme.inkFaint.opacity(0.6))
@@ -202,10 +205,11 @@ struct DayReportImageView: View {
                             .foregroundStyle(colors[p.playerID] ?? Theme.ink)
                             .lineLimit(1)
                             .fixedSize()
+                            .offset(y: shift[p.playerID] ?? 0)
                     }
             }
         }
-        .chartXScale(domain: 0...max(lastX, 1))
+        .chartXScale(domain: 0...max(lastX, 1), range: .plotDimension(startPadding: 2, endPadding: 6))
         .chartXAxis {
             AxisMarks(values: xTicks) { value in
                 AxisGridLine().foregroundStyle(Theme.rule)
@@ -227,6 +231,30 @@ struct DayReportImageView: View {
         .padding(.trailing, 44)   // 端の名前ぶん
     }
 
+    private static let chartHeight: CGFloat = 190
+    private static let labelGap: CGFloat = 12
+
+    /// 線の端の名前が重ならないよう、上下にずらす量（pt）を決める。
+    /// 縦軸の幅はおおよそ全体の最大〜最小なので、そこから 1pt あたりの値を見積もる。
+    private func labelOffsets(_ ends: [DayReport.SeriesPoint]) -> [UUID: CGFloat] {
+        let values = report.series.map(\.cumulative) + [0]
+        let span = Double(max((values.max() ?? 0) - (values.min() ?? 0), 1))
+        let plot = Double(Self.chartHeight - 30)          // 軸の文字ぶんを除いた高さ
+        let ptPerValue = plot / (span * 1.15)             // 軸の余白ぶん少し広めに見る
+        // 上から順に並べ、近すぎる名前を下へ押し出す。
+        let sorted = ends.sorted { $0.cumulative > $1.cumulative }
+        var placed: [CGFloat] = []
+        var out: [UUID: CGFloat] = [:]
+        for p in sorted {
+            let natural = CGFloat(-Double(p.cumulative) * ptPerValue)   // 画面の y（下が正）
+            var y = natural
+            if let last = placed.last, y < last + Self.labelGap { y = last + Self.labelGap }
+            placed.append(y)
+            out[p.playerID] = y - natural
+        }
+        return out
+    }
+
     private var xTicks: [Int] {
         let n = max(lastX, 1)
         let step = n <= 12 ? 1 : (n <= 24 ? 2 : 4)
@@ -235,7 +263,7 @@ struct DayReportImageView: View {
 
     // MARK: 回戦ごとの表
 
-    private let numberColumn: CGFloat = 26
+    private let numberColumn: CGFloat = 34
 
     private func tableCard(_ t: DayReport.Table) -> some View {
         NoteCard(padding: Space.md) {
@@ -250,7 +278,7 @@ struct DayReportImageView: View {
                     Color.clear.frame(width: numberColumn, height: 1)
                     ForEach(t.players) { p in
                         HStack(spacing: 3) {
-                            PlayerDot(colorHex: p.colorHex, size: 6)
+                            PlayerDot(colorHex: colorHex(p.id) ?? p.colorHex, size: 6)
                             Text(p.name)
                                 .font(AppFont.body(11, weight: .semibold))
                                 .foregroundStyle(Theme.ink)
@@ -274,9 +302,9 @@ struct DayReportImageView: View {
                     .frame(height: 22)
                 }
                 HairlineRule()
-                totalRow("計", t.rawTotals, bold: t.grandTotals == nil && t.chipPoints == nil)
-                if let chips = t.chipPoints { totalRow("チ", chips, bold: false) }
-                if let grands = t.grandTotals { totalRow("総", grands, bold: true) }
+                totalRow("合計", t.rawTotals, bold: t.grandTotals == nil && t.chipPoints == nil)
+                if let chips = t.chipPoints { totalRow("チップ", chips, bold: false) }
+                if let grands = t.grandTotals { totalRow("総合", grands, bold: true) }
             }
         }
     }
@@ -307,7 +335,9 @@ struct DayReportImageView: View {
     private func totalRow(_ label: String, _ values: [Int], bold: Bool) -> some View {
         HStack(spacing: 0) {
             Text(label)
-                .font(AppFont.label(10))
+                .font(AppFont.label(9))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(Theme.inkSecond)
                 .frame(width: numberColumn, alignment: .leading)
             ForEach(Array(values.enumerated()), id: \.offset) { _, v in
