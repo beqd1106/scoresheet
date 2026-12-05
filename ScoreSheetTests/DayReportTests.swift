@@ -131,7 +131,13 @@ final class DayReportRenderTests: XCTestCase {
 
         let one = DayReport(date: s1.date, sessions: [s1])
         let two = DayReport(date: s1.date, sessions: [s1, s2])
+        // 名前が長く、ポイントの桁が多い日（折り返しの確認用）
+        let l1 = Player(name: "ながいなまえのひと"), l2 = Player(name: "Alexander"), l3 = Player(name: "さとうたろうさん"), l4 = Player(name: "みさき")
+        let big = SampleDataService.makeYonmaSample(l1, l2, l3, l4)
+        big.pointCoefficientPer1000 = 500
+        let long = DayReport(date: big.date, sessions: [big])
         let cases: [(String, DayReport, Bool, Bool, String)] = [
+            ("day_long_names", long, true, true, ""),
             ("day_single_full", one, true, true, "次回リベンジ"),
             ("day_two_tables", two, true, true, ""),
             ("day_summary_only", two, false, false, ""),

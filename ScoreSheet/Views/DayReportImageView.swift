@@ -86,10 +86,15 @@ struct DayReportImageView: View {
             Text("\(b.label)  \(b.name)")
                 .font(AppFont.body(13, weight: .semibold))
                 .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
             Text(b.point.signedPointString)
                 .font(AppFont.number(14, weight: .bold))
                 .foregroundStyle(Theme.positive)
+                .lineLimit(1)
+                .fixedSize()
         }
+        .lineLimit(1)
         .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
         .background(Capsule().fill(Theme.accentYellow.opacity(0.12)))
     }
@@ -137,12 +142,18 @@ struct DayReportImageView: View {
                     Text("チップ " + s.chipPoint.signedPointString)
                         .font(AppFont.body(10.5))
                         .foregroundStyle(Theme.inkSecond)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
             Spacer(minLength: Space.sm)
+            // ポイントは途中で折り返さない（名前のほうを詰める）。
             Text(s.total.signedPointString)
                 .font(AppFont.number(top ? 28 : 22, weight: .bold))
                 .foregroundStyle(Theme.pointColor(s.total))
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
         }
     }
 
@@ -325,7 +336,7 @@ struct DayReportImageView: View {
                     .font(AppFont.number(13, weight: .semibold))
                     .foregroundStyle(Theme.pointColor(point))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.5)
             }
         case .sitOut:
             Text("抜け").font(AppFont.body(10)).foregroundStyle(Theme.inkFaint)
@@ -347,7 +358,7 @@ struct DayReportImageView: View {
                     .font(AppFont.number(bold ? 15 : 12, weight: bold ? .bold : .semibold))
                     .foregroundStyle(Theme.pointColor(v))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.5)
                     .frame(maxWidth: .infinity)
             }
         }
