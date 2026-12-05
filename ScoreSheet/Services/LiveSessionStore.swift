@@ -1,14 +1,24 @@
 import Foundation
 import SwiftData
+import CryptoKit
 
 // MARK: - ライブ共有で送る中身
 
-/// 記録係のスマホから近くのスマホへ送るメッセージ。
-enum LiveMessage: Codable {
-    /// 卓の最新の内容（入力のたびに丸ごと送る）。
+/// 記録係と見る人のあいだでやりとりするメッセージ。
+/// 新しい種類は末尾に足す（古い版は知らない種類を読めずに無視するだけなので、互いにつながったまま使える）。
+enum LiveMessage: Codable, Equatable {
+    /// 卓の最新の内容（記録係 → 見る人）。
     case snapshot(LiveSnapshot)
     /// 記録係が共有をやめた。
     case ended
+    /// 「生きている」合図と、いまの版番号（記録係 → 見る人）。数バイトなので通信を詰まらせない。
+    case ping(Int)
+    /// 記録係のスマホが一時的に別のアプリへ移った（すぐ戻る見込みなので、見る側は切らずに待つ）。
+    case away
+    /// 手元の版が古いので最新を送ってほしい（見る人 → 記録係）。
+    case resync
+    /// 参加が認められなかった（PIN ちがい等。記録係 → 見る人）。
+    case denied
 }
 
 /// ある時点の卓の内容。保存形式はバックアップと共通にして、
@@ -16,6 +26,61 @@ enum LiveMessage: Codable {
 struct LiveSnapshot: Codable, Equatable {
     var session: SessionBackup
     var sentAt: Date
+    /// 記録係が入力するたびに増える版番号（古い版の記録係からは届かないので省略可）。
+    var rev: Int? = nil
+}
+
+/// 参加のしかた（QR・PIN）。
+/// ・QR には卓ごとの合言葉（key）が入っていて、読めばそのまま参加できる。
+/// ・PIN は記録係が任意でかける。見る側は一度通ったら端末に覚えておき、次からは聞かれない。
+enum LiveJoin {
+    static let scheme = "scoresheet"
+    static let host = "live"
+
+    /// 招待に添える参加情報。
+    struct Credential: Codable, Equatable {
+        var key: String? = nil
+        var pinHash: String? = nil
+        var isEmpty: Bool { key == nil && pinHash == nil }
+    }
+
+    /// PIN は数字のまま送らず、卓ごとに違うハッシュにして送る・覚える。
+    static func pinHash(_ pin: String, tableID: UUID) -> String {
+        let digest = SHA256.hash(data: Data("\(tableID.uuidString):\(pin)".utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 推測されにくい合言葉（QR に入れる）。
+    static func makeKey() -> String {
+        let chars = Array("abcdefghjkmnpqrstuvwxyz23456789")
+        return String((0..<16).map { _ in chars.randomElement()! })
+    }
+
+    static func url(tableID: UUID, key: String) -> URL {
+        var c = URLComponents()
+        c.scheme = scheme
+        c.host = host
+        c.queryItems = [URLQueryItem(name: "t", value: tableID.uuidString),
+                        URLQueryItem(name: "k", value: key)]
+        return c.url!
+    }
+
+    /// QR・リンクから卓IDと合言葉を取り出す。形式がちがえば nil。
+    static func parse(_ url: URL) -> (tableID: UUID, key: String)? {
+        guard url.scheme?.lowercased() == scheme, url.host?.lowercased() == host,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let t = items.first(where: { $0.name == "t" })?.value, let id = UUID(uuidString: t),
+              let k = items.first(where: { $0.name == "k" })?.value, !k.isEmpty, k.count <= 64
+        else { return nil }
+        return (id, k)
+    }
+
+    /// 記録係側の判定。PIN をかけていなければ誰でも、かけていれば合言葉か PIN が合う人だけ。
+    static func isAllowed(_ cred: Credential?, key: String, pinHash: String?) -> Bool {
+        guard let pinHash else { return true }
+        guard let cred else { return false }
+        return cred.key == key || cred.pinHash == pinHash
+    }
 }
 
 enum LiveWire {

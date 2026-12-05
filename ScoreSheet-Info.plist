@@ -9,5 +9,17 @@
 		<string>_scoresheet-live._tcp</string>
 		<string>_scoresheet-live._udp</string>
 	</array>
+	<!-- 卓の QR を読んだら、このアプリの「近くの卓を見る」を開いてそのまま参加する（v1.8.1）。 -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>live-join</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>scoresheet</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

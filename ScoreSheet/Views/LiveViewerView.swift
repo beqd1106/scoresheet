@@ -14,6 +14,7 @@ struct LiveViewerView: View {
 
     @State private var savedSnapshot: LiveSnapshot?
     @State private var saveError: String?
+    @State private var showScanner = false
 
     var body: some View {
         Group {
@@ -38,6 +39,18 @@ struct LiveViewerView: View {
                 }
             }
         }
+        .sheet(item: $live.pinPrompt) { prompt in
+            LivePINSheet(prompt: prompt,
+                         onSubmit: { pin in live.submitPIN(pin, for: prompt.table) },
+                         onScan: {
+                             live.pinPrompt = nil
+                             Task { @MainActor in
+                                 try? await Task.sleep(nanoseconds: 450_000_000)
+                                 showScanner = true
+                             }
+                         })
+        }
+        .sheet(isPresented: $showScanner) { LiveQRScanSheet() }
         .onAppear { live.startViewing() }
         .onDisappear { live.stopViewing() }
         .onChange(of: live.latest) { _, snap in
@@ -59,12 +72,21 @@ struct LiveViewerView: View {
                         .foregroundStyle(Theme.inkSecond)
                 }
 
+                Button { showScanner = true } label: {
+                    Label("QR コードを読んで参加", systemImage: "qrcode.viewfinder")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+
+                if live.pendingJoinTableID != nil {
+                    autoJoinCard
+                }
+
                 if live.nearbyTables.isEmpty {
-                    searchingCard
+                    if live.pendingJoinTableID == nil { searchingCard }
                 } else {
                     VStack(spacing: Space.md) {
                         ForEach(live.nearbyTables) { table in
-                            Button { live.watch(table) } label: { tableRow(table) }
+                            Button { live.select(table) } label: { tableRow(table) }
                                 .buttonStyle(.plain)
                         }
                     }
@@ -90,6 +112,27 @@ struct LiveViewerView: View {
                     stepRow(2, "右上の共有ボタンから「共有をはじめる」を押す")
                     stepRow(3, "ここに卓が出てきたら、タップして見る")
                 }
+            }
+        }
+    }
+
+    /// QR で読んだ卓・前に見ていた卓を探している（見つかりしだい自動でつながる）。
+    private var autoJoinCard: some View {
+        NoteCard(padding: Space.lg) {
+            HStack(spacing: Space.md) {
+                ProgressView()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("卓を探しています")
+                        .font(AppFont.body(15, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text("見つかりしだい自動でつながります。記録係のスマホで共有が続いているか確かめてください。")
+                        .font(AppFont.body(12))
+                        .foregroundStyle(Theme.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Space.sm)
+                Button("やめる") { live.leaveTable() }
+                    .font(AppFont.body(13, weight: .semibold))
             }
         }
     }
@@ -120,6 +163,11 @@ struct LiveViewerView: View {
                             .background(RoundedRectangle(cornerRadius: Radius.small).fill(Theme.sunken))
                         LiveDot(color: Theme.accent)
                         Text("共有中").font(AppFont.body(12)).foregroundStyle(Theme.inkSecond)
+                        if table.locked {
+                            Label("PIN", systemImage: "lock.fill")
+                                .font(AppFont.body(11, weight: .semibold))
+                                .foregroundStyle(Theme.inkSecond)
+                        }
                     }
                     Text(table.members.isEmpty ? "メンバー未設定" : table.members)
                         .font(AppFont.body(16, weight: .semibold))
@@ -189,15 +237,16 @@ struct LiveViewerView: View {
         }
     }
 
-    /// つながり具合と最終更新時刻。
+    /// つながり具合と最終更新時刻。切れている間も、最後の点数はそのまま見られる。
     private var statusBar: some View {
-        let sentAt = live.latest?.sentAt
         let (color, text): (Color, String) = {
             switch live.viewerState {
+            case .live where live.hostAway:
+                return (Theme.accentYellow, "記録係のスマホが別の画面を開いています")
             case .live:
                 return (Theme.accent, "ライブで表示中")
             case .reconnecting, .connecting:
-                return (Theme.accentYellow, "つなぎ直しています")
+                return (Theme.accentYellow, "つなぎ直しています（点数は最後に届いたもの）")
             case .ended:
                 return (Theme.inkFaint, "共有は終了しました")
             case .idle, .searching:
@@ -205,17 +254,35 @@ struct LiveViewerView: View {
             }
         }()
         return HStack(spacing: Space.sm) {
-            LiveDot(color: color, pulsing: live.viewerState == .live)
-            Text(text).font(AppFont.body(13, weight: .semibold)).foregroundStyle(Theme.ink)
-            Spacer()
-            if let sentAt {
-                Text("\(sentAt, format: .dateTime.hour().minute().second()) 更新")
-                    .font(AppFont.number(12, weight: .regular))
-                    .foregroundStyle(Theme.inkFaint)
+            LiveDot(color: color, pulsing: live.viewerState == .live && !live.hostAway)
+            Text(text)
+                .font(AppFont.body(13, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(2)
+            Spacer(minLength: Space.sm)
+            if let sentAt = live.latest?.session.updatedAt {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Text(Self.ago(from: sentAt, now: ctx.date))
+                        .font(AppFont.number(12, weight: .regular))
+                        .foregroundStyle(Theme.inkFaint)
+                        .monospacedDigit()
+                }
             }
         }
         .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Theme.sunken))
+        .animation(.easeOut(duration: 0.2), value: live.viewerState)
+    }
+
+    /// 「さっき更新」「3分前に更新」など（最後に点数が変わった時刻から）。
+    static func ago(from date: Date, now: Date) -> String {
+        let sec = max(0, Int(now.timeIntervalSince(date)))
+        switch sec {
+        case ..<10: return "たった今 更新"
+        case ..<60: return "\(sec)秒前に更新"
+        case ..<3600: return "\(sec / 60)分前に更新"
+        default: return "\(date.formatted(.dateTime.hour().minute())) 更新"
+        }
     }
 
     /// 今の順位（主役）。

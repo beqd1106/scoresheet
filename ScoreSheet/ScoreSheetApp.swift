@@ -82,6 +82,8 @@ struct ScoreSheetApp: App {
                 .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
                 .tint(Theme.accent)
                 .environmentObject(live)
+                // 卓の QR（scoresheet://live?...）を読んだら、そのまま「近くの卓を見る」で参加する。
+                .onOpenURL { url in live.handleJoinURL(url) }
         }
         .modelContainer(container)
         // アプリを閉じるたびに端末内へ自動バックアップを取る（変化がなければ何もしない）。

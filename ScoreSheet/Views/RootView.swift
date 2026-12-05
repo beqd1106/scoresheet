@@ -13,6 +13,7 @@ enum HomeRoute: Hashable {
 
 struct RootView: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var live: LiveShareCenter
     @State private var path = NavigationPath()
 
     /// 起動時点の「続きから開くゲーム」。
@@ -41,10 +42,21 @@ struct RootView: View {
             SampleDataService.removeLegacySamplesIfNeeded(context)
             resumeIfNeeded()
         }
+        // QR を読んだ → 「近くの卓を見る」へ。すでに開いていればそのまま（そこで自動でつながる）。
+        .onChange(of: live.openViewerRequest) { _, _ in
+            guard live.viewerState == .idle else { return }
+            path = NavigationPath()
+            path.append(HomeRoute.liveViewer)
+        }
     }
 
     /// 入力途中で閉じたゲームがあれば、そのまま開いて続きから入力できるようにする。
     private func resumeIfNeeded() {
+        // 卓を見ている途中でアプリが閉じた → 開き直したら、その卓の画面へ戻って自動でつなぐ。
+        if resumeID == nil, LastWatched.load() != nil {
+            path.append(HomeRoute.liveViewer)
+            return
+        }
         guard let raw = resumeID, let target = UUID(uuidString: raw) else { return }
         resumeID = nil
         let sessions = (try? context.fetch(FetchDescriptor<TableSession>())) ?? []

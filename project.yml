@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "1.8.0"
+    MARKETING_VERSION: "1.8.1"
     CURRENT_PROJECT_VERSION: "11"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -37,6 +37,7 @@ targets:
         # 追加分だけのファイルを INFOPLIST_FILE に指定して自動生成分とマージさせる。
         INFOPLIST_FILE: ScoreSheet-Info.plist
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 近くにいる人のスマホと卓の成績をリアルタイムで共有するために使います。
+        INFOPLIST_KEY_NSCameraUsageDescription: 記録係のスマホに出ている卓の QR コードを読み取って、すぐに参加するために使います。
     scheme:
       testTargets:
         - ScoreSheetTests
