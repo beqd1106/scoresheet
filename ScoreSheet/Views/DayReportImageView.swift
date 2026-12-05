@@ -131,8 +131,13 @@ struct DayReportImageView: View {
                 Text(detail(s))
                     .font(AppFont.body(10.5))
                     .foregroundStyle(Theme.inkSecond)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if hasChips {
+                    Text("チップ " + s.chipPoint.signedPointString)
+                        .font(AppFont.body(10.5))
+                        .foregroundStyle(Theme.inkSecond)
+                }
             }
             Spacer(minLength: Space.sm)
             Text(s.total.signedPointString)
@@ -146,9 +151,6 @@ struct DayReportImageView: View {
         if s.games > 0 {
             parts.append("トップ\(s.topCount)")
             parts.append("平均" + String(format: "%.2f", s.averageRank) + "位")
-        }
-        if hasChips {
-            parts.append("チップ\(s.chipPoint.signedPointString)")
         }
         return parts.joined(separator: " · ")
     }
@@ -213,7 +215,7 @@ struct DayReportImageView: View {
         .chartXAxis {
             AxisMarks(values: xTicks) { value in
                 AxisGridLine().foregroundStyle(Theme.rule)
-                AxisValueLabel {
+                AxisValueLabel(collisionResolution: .disabled) {
                     if let n = value.as(Int.self) {
                         Text(n == 0 ? "開始" : "\(n)")
                             .font(AppFont.number(9))
@@ -232,7 +234,7 @@ struct DayReportImageView: View {
     }
 
     private static let chartHeight: CGFloat = 190
-    private static let labelGap: CGFloat = 12
+    private static let labelGap: CGFloat = 14
 
     /// 線の端の名前が重ならないよう、上下にずらす量（pt）を決める。
     /// 縦軸の幅はおおよそ全体の最大〜最小なので、そこから 1pt あたりの値を見積もる。
