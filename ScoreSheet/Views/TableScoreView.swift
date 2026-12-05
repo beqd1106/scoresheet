@@ -347,6 +347,7 @@ struct TableScoreView: View {
                     .foregroundStyle(Theme.inkSecond)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Spacer()
+                if let t = yakitoriTarget { yakitoriKey(t.0, t.1) }
                 Button { focus = nil } label: {
                     HStack(spacing: 4) {
                         Text("閉じる").font(AppFont.body(14, weight: .semibold))
@@ -931,6 +932,37 @@ struct TableScoreView: View {
     }
 
     // MARK: ヤキトリ
+
+    /// テンキーでヤキトリを切り替えられるマス（素点入力・ヤキトリありのルール・その回戦に入っている人）。
+    private var yakitoriTarget: (Int, Int)? {
+        guard isRaw, rule.yakitoriEnabled, case .cell(let r, let c)? = focus, c < n else { return nil }
+        if isSitOut(r, c) || isPreJoin(r, c) { return nil }
+        return (r, c)
+    }
+
+    /// 点数を入れながら押せるヤキトリの切り替え。オンだと黄色く塗られる。
+    private func yakitoriKey(_ r: Int, _ c: Int) -> some View {
+        let on = isYakitori(r, c)
+        return Button {
+            toggleYakitori(r, c)
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("ヤキトリ").font(AppFont.body(13, weight: .semibold))
+            }
+            .foregroundStyle(on ? Color.white : Theme.inkSecond)
+            .padding(.horizontal, Space.md).padding(.vertical, 6)
+            .background(Capsule().fill(on ? Theme.accentYellow : Theme.card))
+            .overlay(Capsule().stroke(on ? Color.clear : Theme.rule, lineWidth: Theme.hairline))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("ヤキトリ")
+        .accessibilityValue(on ? "オン" : "オフ")
+        .animation(.easeOut(duration: 0.15), value: on)
+    }
 
     private func yakitoriRow(_ r: Int) -> [Bool] {
         guard r < yakitori.count, yakitori[r].count == n else { return Array(repeating: false, count: n) }
