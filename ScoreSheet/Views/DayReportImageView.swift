@@ -217,7 +217,8 @@ struct DayReportImageView: View {
                             .font(AppFont.body(10, weight: .semibold))
                             .foregroundStyle(colors[p.playerID] ?? Theme.ink)
                             .lineLimit(1)
-                            .fixedSize()
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 46, alignment: .leading)
                             .offset(y: shift[p.playerID] ?? 0)
                     }
             }
@@ -296,7 +297,7 @@ struct DayReportImageView: View {
                                 .font(AppFont.body(11, weight: .semibold))
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.7)
+                                .truncationMode(.tail)
                         }
                         .frame(maxWidth: .infinity)
                     }
