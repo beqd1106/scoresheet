@@ -219,7 +219,12 @@ final class LiveNetworkTests: XCTestCase {
         let packed = try LiveNet.pack(message)
         print("[live] 30回戦の卓: JSON \(json.count)B → 送る量 \(packed.count)B")
         XCTAssertLessThan(packed.count, json.count / 2, "縮んでいない")
-        XCTAssertEqual(try LiveNet.unpack(packed), message)
+        // 日時は送るときに秒単位へ丸まるので、受け取ったものをもう一度包んで変わらないことを確かめる。
+        let once = try LiveNet.unpack(packed)
+        XCTAssertEqual(try LiveNet.unpack(LiveNet.pack(once)), once)
+        guard case .snapshot(let got) = once else { return XCTFail("snapshot ではない") }
+        XCTAssertEqual(got.rev, 7)
+        XCTAssertEqual(got.session.rounds.map(\.points), LiveSessionStore.backup(of: session).rounds.map(\.points))
 
         // 小さい合図は縮めない（そのまま）
         let ping = try LiveNet.pack(.ping(3))
