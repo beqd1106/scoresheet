@@ -19,6 +19,28 @@ enum LiveMessage: Codable, Equatable {
     case resync
     /// 参加が認められなかった（PIN ちがい等。記録係 → 見る人）。
     case denied
+    /// つないだ直後のあいさつ（見る人 → 記録係。v1.10〜）。どの卓を見たいか・参加情報・手元の版。
+    case hello(LiveHello)
+    /// 見る人からの「生きている」合図（v1.10〜）。手元の版と送った時刻。記録係は pong で時刻をそのまま返す。
+    case probe(LiveProbe)
+    /// probe への返事（記録係 → 見る人）。見る側は往復にかかった時間を出せる。
+    case pong(Double)
+}
+
+struct LiveProbe: Codable, Equatable {
+    var rev: Int?
+    /// 見る人の端末の時計で送った時刻（同じ端末で差を取るので、端末同士の時計のずれは混ざらない）。
+    var sentAt: Double
+}
+
+/// 見る人が最初に送るあいさつ。
+struct LiveHello: Codable, Equatable {
+    var tableID: UUID
+    var credential: LiveJoin.Credential
+    /// 手元にある版（同じなら丸ごとは送らなくてよい）。
+    var rev: Int?
+    /// 見る人の端末ID（同じ端末からのつなぎ直しで、古いつながりを片づけるため）。
+    var deviceID: String = ""
 }
 
 /// ある時点の卓の内容。保存形式はバックアップと共通にして、

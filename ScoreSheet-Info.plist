@@ -2,12 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyLists-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- 近くのスマホとの卓の共有（LiveShareCenter.serviceType と一致させる）。
+	<!-- 近くのスマホとの卓の共有（LiveNet.bonjourType と一致させる。v1.10 で Network.framework に移行）。
 	     配列は INFOPLIST_KEY_ では書けないため、このファイルだけ置いて自動生成分とマージさせる。 -->
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_scoresheet-live._tcp</string>
-		<string>_scoresheet-live._udp</string>
+		<string>_scoresheet._tcp</string>
 	</array>
 	<!-- 卓の QR を読んだら、このアプリの「近くの卓を見る」を開いてそのまま参加する（v1.8.1）。 -->
 	<key>CFBundleURLTypes</key>

@@ -261,11 +261,20 @@ struct LiveViewerView: View {
                 .lineLimit(2)
             Spacer(minLength: Space.sm)
             if let sentAt = live.latest?.session.updatedAt {
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text(Self.ago(from: sentAt, now: ctx.date))
-                        .font(AppFont.number(12, weight: .regular))
-                        .foregroundStyle(Theme.inkFaint)
-                        .monospacedDigit()
+                VStack(alignment: .trailing, spacing: 2) {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        Text(Self.ago(from: sentAt, now: ctx.date))
+                            .font(AppFont.number(12, weight: .regular))
+                            .foregroundStyle(Theme.inkFaint)
+                            .monospacedDigit()
+                    }
+                    // 記録係のスマホとの往復にかかる時間。つながり具合の目安（ふつうは数十ms）。
+                    if live.viewerState == .live, let ms = live.roundTripMillis {
+                        Text("応答 \(ms)ms")
+                            .font(AppFont.number(11, weight: .regular))
+                            .foregroundStyle(ms < 300 ? Theme.inkFaint : Theme.accentYellow)
+                            .monospacedDigit()
+                    }
                 }
             }
         }
