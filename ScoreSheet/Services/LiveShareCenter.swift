@@ -523,9 +523,11 @@ final class LiveShareCenter: NSObject, ObservableObject {
         lastGoodEndpoint = nil
         viewerState = .searching
         startBrowsing()
-        // QR を読んで来た卓、または前に見ていた卓があれば、一覧に出るのを待たずに卓の名前で直接つなぎに行く。
+        // QR を読んで来た卓は、一覧に出るのを待たずに卓の名前で直接つなぎに行く。
+        // 前に見ていた卓は、一覧に出たら自動でつなぐ（もう無い卓で「つないでいます」のまま止まらないように）。
+        let fromLink = pendingJoinTableID != nil
         if pendingJoinTableID == nil { pendingJoinTableID = LastWatched.load() }
-        if let pending = pendingJoinTableID {
+        if fromLink, let pending = pendingJoinTableID {
             watch(NearbyTable(id: pending, endpoint: LiveNet.serviceEndpoint(for: pending),
                               gameName: "", members: "", locked: false))
         }
