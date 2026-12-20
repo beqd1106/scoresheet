@@ -45,6 +45,6 @@ enum AppDefaults {
     // 係数入力の刻みと上限
     static let per1000Step: Double = 50
     static let per1000Max: Double = 1000
-    static let chipStep: Double = 100
+    static let chipStep: Double = 50     // 50ずつ（1.10.1 から。以前は100ずつ）
     static let chipMax: Double = 2000
 }
