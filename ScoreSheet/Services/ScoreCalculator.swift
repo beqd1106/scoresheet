@@ -23,6 +23,34 @@ enum ScoreCalculator {
         Int((Double(count) * coefficient).rounded())
     }
 
+    // MARK: - 場代
+
+    /// 場代の合計を人数で均等に割った、1人ぶんの額（入力と同じ並び）。
+    /// 割り切れない分は、総合計の高い人から 1 ずつ多く受け持つ（同点は前の席の人から）。
+    /// 合計は必ず `fee` に一致する。表示だけに使い、総合計には入れない。
+    static func tableFeeShares(fee: Int, grandTotals: [Int]) -> [Int] {
+        let n = grandTotals.count
+        guard n > 0, fee > 0 else { return Array(repeating: 0, count: n) }
+        let each = fee / n
+        let rest = fee % n
+        let order = (0..<n).sorted { a, b in
+            grandTotals[a] != grandTotals[b] ? grandTotals[a] > grandTotals[b] : a < b
+        }
+        var shares = Array(repeating: each, count: n)
+        for i in order.prefix(rest) { shares[i] += 1 }
+        return shares
+    }
+
+    /// 卓の場代の割り当て（参加者ID → 1人ぶん）。場代が 0 なら空。
+    static func tableFeeShares(for session: TableSession) -> [UUID: Int] {
+        let fee = session.extras.tableFee
+        guard fee > 0, !session.participants.isEmpty else { return [:] }
+        let results = finalResults(for: session)
+        let grands = session.participants.map { p in results.first { $0.participantID == p.id }?.grandTotal ?? 0 }
+        let shares = tableFeeShares(fee: fee, grandTotals: grands)
+        return Dictionary(uniqueKeysWithValues: zip(session.participants.map(\.id), shares))
+    }
+
     // MARK: - 1000点係数（補助機能）
 
     /// 持ち点差からポイントを算出したい場合の補助。

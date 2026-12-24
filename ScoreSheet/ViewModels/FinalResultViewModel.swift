@@ -45,6 +45,12 @@ final class FinalResultViewModel {
         for r in ScoreCalculator.finalResults(for: session) {
             lines.append("\(r.rank)位 \(r.name)  総合\(r.grandTotal.signedPointString)（対局\(r.roundPointTotal.signedPointString) / チップ\(r.chipPointTotal.signedPointString)）")
         }
+        let fee = session.extras.tableFee
+        if fee > 0 {
+            let shares = ScoreCalculator.tableFeeShares(for: session)
+            let each = session.participants.map { "\($0.name) \(shares[$0.id] ?? 0)" }.joined(separator: "・")
+            lines.append("場代：合計\(fee)（\(each)）")
+        }
         return lines.joined(separator: "\n")
     }
 }

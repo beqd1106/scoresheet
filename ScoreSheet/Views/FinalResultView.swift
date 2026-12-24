@@ -31,6 +31,9 @@ struct FinalResultView: View {
                     }
                 }
 
+                // 場代（入れたときだけ。総合計には入れない）
+                if session.extras.tableFee > 0 { tableFeeCard }
+
                 // 同じメンツの通算
                 NavigationLink {
                     PlayerStatsListView(
@@ -125,6 +128,34 @@ struct FinalResultView: View {
                     statCell("トップ", "\(r.topCount)回", Theme.ink)
                     divider
                     statCell("平均順位", String(format: "%.2f", r.averageRank), Theme.ink)
+                }
+            }
+        }
+    }
+
+    /// 場代の合計と、全員で割った1人ぶん。
+    private var tableFeeCard: some View {
+        let fee = session.extras.tableFee
+        let shares = ScoreCalculator.tableFeeShares(for: session)
+        return VStack(alignment: .leading, spacing: Space.md) {
+            SectionLabel(text: "場代", systemImage: "square.split.2x2")
+            NoteCard(padding: Space.lg) {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("合計 \(fee)を\(session.participants.count)人で")
+                            .font(AppFont.body(15, weight: .semibold)).foregroundStyle(Theme.ink)
+                        Spacer()
+                    }
+                    HairlineRule()
+                    ForEach(session.participants) { p in
+                        HStack(spacing: Space.sm) {
+                            PlayerDot(colorHex: p.colorHex, size: 10)
+                            Text(p.name).font(AppFont.body(15)).foregroundStyle(Theme.ink)
+                            Spacer()
+                            Text("\(shares[p.id] ?? 0)")
+                                .font(AppFont.number(17, weight: .semibold)).foregroundStyle(Theme.ink)
+                        }
+                    }
                 }
             }
         }

@@ -48,6 +48,8 @@ struct SessionExtras: Codable, Equatable {
     var chipStocks: [String: ChipStock] = [:]
     /// 途中から入った人と、その人が最初に入った回戦のID（参加者IDの文字列 → 回戦ID）。
     var joinedAt: [String: UUID] = [:]
+    /// 場代の合計（全員で均等に割って見せるだけ。点数・総合計には入れない）。0 は「入れていない」。
+    var tableFee: Int = 0
 
     static let defaultChipStart = 20
 
@@ -59,6 +61,7 @@ struct SessionExtras: Codable, Equatable {
         chipStartDefault = try c.decodeIfPresent(Int.self, forKey: .chipStartDefault) ?? SessionExtras.defaultChipStart
         chipStocks = try c.decodeIfPresent([String: ChipStock].self, forKey: .chipStocks) ?? [:]
         joinedAt = try c.decodeIfPresent([String: UUID].self, forKey: .joinedAt) ?? [:]
+        tableFee = max(0, try c.decodeIfPresent(Int.self, forKey: .tableFee) ?? 0)
     }
 
     // MARK: 持ち枚数の計算
