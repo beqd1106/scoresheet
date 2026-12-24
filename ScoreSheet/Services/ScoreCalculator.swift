@@ -49,8 +49,13 @@ enum ScoreCalculator {
         guard n > 0, fee > 0 else { return Array(repeating: 0, count: n) }
         let u = effectiveFeeUnit(fee: fee, count: n, unit: unit)
         let each = fee / n / u * u
-        let top = first.flatMap { (0..<n).contains($0) ? $0 : nil }
-            ?? (0..<n).sorted { a, b in grandTotals[a] != grandTotals[b] ? grandTotals[a] > grandTotals[b] : a < b }[0]
+        var top: Int = 0
+        if let first, first >= 0, first < n {
+            top = first
+        } else {
+            // 総合計がいちばん高い人（同点は前の席の人）
+            for i in 1..<max(n, 1) where grandTotals[i] > grandTotals[top] { top = i }
+        }
         var shares = Array(repeating: each, count: n)
         shares[top] += fee - each * n
         return shares
@@ -84,7 +89,7 @@ enum ScoreCalculator {
         let n = grandTotals.count
         guard mode != .off, fee > 0, n > 0 else { return nil }
         let best = grandTotals.max() ?? 0
-        let tops = (0..<n).filter { grandTotals[$0] == best }
+        let tops: [Int] = (0..<n).filter { (i: Int) -> Bool in grandTotals[i] == best }
         // 余りを持つ人：同点の勝ち頭から選ばれた人がいればその人。いなければ前の席の人。
         var c = tops[0]
         if let cid = collectorID, ids.count == n, let k = ids.firstIndex(of: cid), tops.contains(k) { c = k }
@@ -95,8 +100,13 @@ enum ScoreCalculator {
             return TableFeeSplit(shares: shares, topIndices: tops, extraIndex: c, extra: extra, each: each,
                                  collectorIndex: nil, adjusted: nil, transfers: nil)
         }
-        let transfers = (0..<n).map { $0 == c ? fee - shares[c] : -shares[$0] }
-        let adjusted = (0..<n).map { grandTotals[$0] + transfers[$0] }
+        var transfers: [Int] = []
+        var adjusted: [Int] = []
+        for i in 0..<n {
+            let t: Int = (i == c) ? (fee - shares[c]) : -shares[i]
+            transfers.append(t)
+            adjusted.append(grandTotals[i] + t)
+        }
         return TableFeeSplit(shares: shares, topIndices: tops, extraIndex: c, extra: extra, each: each,
                              collectorIndex: c, adjusted: adjusted, transfers: transfers)
     }
