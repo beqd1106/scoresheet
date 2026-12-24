@@ -28,6 +28,7 @@ struct TableScoreView: View {
     @State private var tieSheet: TieSheetTarget?
     /// チップの持ち枚数シート・途中参加シート。
     @State private var showChipStock = false
+    @State private var showTableFee = false
     @State private var showJoin = false
     /// 途中から入った人 → はじめて入った回戦の番号（それより前は「参加前」）。
     @State private var joinIndex: [UUID: Int] = [:]
@@ -223,6 +224,11 @@ struct TableScoreView: View {
         }
         .sheet(isPresented: $showChipStock) {
             ChipStockSheet(participants: participants, extras: session.extras) { e in saveChipStock(e) }
+        }
+        .sheet(isPresented: $showTableFee) {
+            TableFeeSheet(participants: participants,
+                          grandTotals: (0..<n).map { grandTotal($0) },
+                          extras: session.extras) { saveTableFee($0) }
         }
     }
 
@@ -839,11 +845,69 @@ struct TableScoreView: View {
                     .font(AppFont.number(19, weight: .bold))
                     .foregroundStyle(Theme.pointColor(v)))
             }
+            if session.extras.resolvedTableFeeMode != .off {
+                gridLine()
+                tableFeeRow(colW: colW)
+            }
         }
         .padding(.horizontal, hPad)
         .padding(.bottom, Space.xs)
         .background(Theme.card.opacity(0.98))
         .overlay(alignment: .top) { HairlineRule() }
+    }
+
+    /// 場代の行。行のどこを押しても入力シートが開く。総合計には入れない。
+    /// ・1人いくら：1人ぶんを並べる
+    /// ・勝ち頭に集める：場代こみの値を並べる
+    private func tableFeeRow(colW: CGFloat) -> some View {
+        let e = session.extras
+        let mode = e.resolvedTableFeeMode
+        let split = ScoreCalculator.tableFee(fee: e.tableFee, grandTotals: (0..<n).map { grandTotal($0) },
+                                            mode: mode, ids: participants.map(\.id),
+                                            collectorID: e.tableFeeCollectorID, unit: e.resolvedTableFeeUnit)
+        let title = (split?.adjusted != nil) ? "場代こみ" : "場代"
+        return Button {
+            focus = nil
+            showTableFee = true
+        } label: {
+            HStack(spacing: 0) {
+                gridCell(width: labelW, height: 38, showRight: true) {
+                    HStack(spacing: 3) {
+                        Text(title).font(AppFont.body(12, weight: .semibold)).foregroundStyle(Theme.inkSecond)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        Image(systemName: split != nil ? "pencil" : "plus.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                    }
+                }
+                if let split {
+                    ForEach(0..<n, id: \.self) { idx in
+                        gridCell(width: colW, height: 38, showRight: idx < n - 1) {
+                            if let adj = split.adjusted {
+                                Text(adj[idx].signedPointString)
+                                    .font(AppFont.number(15, weight: .bold))
+                                    .foregroundStyle(Theme.pointColor(adj[idx]))
+                                    .lineLimit(1).minimumScaleFactor(0.6)
+                            } else {
+                                Text("\(split.shares[idx])")
+                                    .font(AppFont.number(14, weight: .semibold))
+                                    .foregroundStyle(Theme.inkSecond)
+                                    .lineLimit(1).minimumScaleFactor(0.6)
+                            }
+                        }
+                    }
+                } else {
+                    Text(mode == .collect ? "合計を入れると、勝ち頭に集めます" : "合計を入れると、\(n)人で割ります")
+                        .font(AppFont.body(12))
+                        .foregroundStyle(Theme.inkFaint)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(width: colW * CGFloat(n), height: 38)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(split != nil ? "場代 合計\(e.tableFee)。押すと見る・直す" : "場代を入れる")
     }
 
     private func footerRow(title: String, colW: CGFloat, big: Bool,
@@ -1329,6 +1393,17 @@ struct TableScoreView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(participants[idx].name)のチップ。持ち枚数を入れる")
+    }
+
+    /// 場代を保存する（合計 0 で消す）。割り方・単位はこのゲームの設定として残す。
+    private func saveTableFee(_ r: TableFeeSheet.Result) {
+        var e = session.extras
+        e.tableFee = max(0, r.fee)
+        if r.mode != e.resolvedTableFeeMode { e.tableFeeMode = r.mode }
+        if r.unit != e.resolvedTableFeeUnit { e.tableFeeUnit = r.unit }
+        e.tableFeeCollectorID = r.collectorID
+        session.extras = e
+        persist()
     }
 
     private func saveChipStock(_ e: SessionExtras) {

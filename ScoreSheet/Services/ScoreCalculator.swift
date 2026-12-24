@@ -23,6 +23,111 @@ enum ScoreCalculator {
         Int((Double(count) * coefficient).rounded())
     }
 
+    // MARK: - 場代
+
+    /// 場代の端数をそろえる単位として選べる値。
+    static let tableFeeUnits = [1, 10, 100]
+
+    /// 実際に使う単位。トップが多く持つのは「1単位まで」にしたいので、
+    /// 1人ぶんが単位に届かないときや、端数が1単位を超えるときは小さい単位に下げる。
+    /// 例：10000を3人・100単位 → 3300（端数100）でOK／1000を4人・100単位 → 端数200なので10単位で250ずつ。
+    static func effectiveFeeUnit(fee: Int, count: Int, unit: Int) -> Int {
+        guard count > 0 else { return 1 }
+        for u in tableFeeUnits.reversed() where u <= max(unit, 1) && u > 1 {
+            let each = fee / count / u * u
+            if each >= u && fee - each * count <= u { return u }
+        }
+        return 1
+    }
+
+    /// 場代の合計を人数で均等に割った、1人ぶんの額（入力と同じ並び）。
+    /// 1人ぶんは `unit` 単位で切りそろえ、余った分は勝ち頭（総合計がいちばん高い人・同点は前の席）がまとめて持つ。
+    /// `first` を指定すると、その人が余りを持つ（同点の勝ち頭から選んだ人）。
+    /// 合計は必ず `fee` に一致する。
+    static func tableFeeShares(fee: Int, grandTotals: [Int], first: Int? = nil, unit: Int = 1) -> [Int] {
+        let n = grandTotals.count
+        guard n > 0, fee > 0 else { return Array(repeating: 0, count: n) }
+        let u = effectiveFeeUnit(fee: fee, count: n, unit: unit)
+        let each = fee / n / u * u
+        var top: Int = 0
+        if let first, first >= 0, first < n {
+            top = first
+        } else {
+            // 総合計がいちばん高い人（同点は前の席の人）
+            for i in 1..<max(n, 1) where grandTotals[i] > grandTotals[top] { top = i }
+        }
+        var shares = Array(repeating: each, count: n)
+        shares[top] += fee - each * n
+        return shares
+    }
+
+    /// 場代の計算結果。
+    struct TableFeeSplit: Equatable {
+        /// 1人ぶん（入力と同じ並び）。合計は場代に一致。
+        var shares: [Int]
+        /// 総合計がいちばん高い人たち（同点なら2人以上）。
+        var topIndices: [Int]
+        /// 端数を持つ人（勝ち頭）。
+        var extraIndex: Int
+        /// 勝ち頭がほかの人より多く持つ額（0 なら割り切れた）。
+        var extra: Int
+        /// ほかの人の1人ぶん。
+        var each: Int
+        /// 勝ち頭に集めるときの、まとめて払う人。1人いくらのときは nil。
+        var collectorIndex: Int?
+        /// 勝ち頭に集めるときの「場代こみ」の値。1人いくらのときは nil。
+        var adjusted: [Int]?
+        /// 勝ち頭に集めるときの、各人の増減（勝ち頭は＋、ほかは−の1人ぶん）。
+        var transfers: [Int]?
+    }
+
+    /// 場代を割る。場代なし・0円・人がいないときは nil。
+    /// collect では、勝ち頭が場代をまとめて払い、ほかの人は1人ぶんを勝ち頭に渡す。
+    /// 勝ち頭の場代こみ = 総合計 ＋（場代 − 自分の1人ぶん）、ほかの人 = 総合計 − 1人ぶん（合計は変わらない）。
+    static func tableFee(fee: Int, grandTotals: [Int], mode: TableFeeMode,
+                         ids: [UUID] = [], collectorID: UUID? = nil, unit: Int = 1) -> TableFeeSplit? {
+        let n = grandTotals.count
+        guard mode != .off, fee > 0, n > 0 else { return nil }
+        let best = grandTotals.max() ?? 0
+        let tops: [Int] = (0..<n).filter { (i: Int) -> Bool in grandTotals[i] == best }
+        // 余りを持つ人：同点の勝ち頭から選ばれた人がいればその人。いなければ前の席の人。
+        var c = tops[0]
+        if let cid = collectorID, ids.count == n, let k = ids.firstIndex(of: cid), tops.contains(k) { c = k }
+        let shares = tableFeeShares(fee: fee, grandTotals: grandTotals, first: c, unit: unit)
+        let each = n > 1 ? shares[c == 0 ? 1 : 0] : shares[c]
+        let extra = shares[c] - each
+        guard mode == .collect else {
+            return TableFeeSplit(shares: shares, topIndices: tops, extraIndex: c, extra: extra, each: each,
+                                 collectorIndex: nil, adjusted: nil, transfers: nil)
+        }
+        var transfers: [Int] = []
+        var adjusted: [Int] = []
+        for i in 0..<n {
+            let t: Int = (i == c) ? (fee - shares[c]) : -shares[i]
+            transfers.append(t)
+            adjusted.append(grandTotals[i] + t)
+        }
+        return TableFeeSplit(shares: shares, topIndices: tops, extraIndex: c, extra: extra, each: each,
+                             collectorIndex: c, adjusted: adjusted, transfers: transfers)
+    }
+
+    /// 端数の知らせ（例：「割り切れない100は、トップのAさんが持ちます」）。割り切れたら nil。
+    static func tableFeeExtraNote(_ s: TableFeeSplit, names: [String]) -> String? {
+        guard s.extra > 0, s.extraIndex < names.count else { return nil }
+        return "1人\(s.each)ずつにそろえ、端数の\(s.extra)はトップの\(names[s.extraIndex])さんが持ちます。"
+    }
+
+    /// 卓の場代（参加者の並び）。場代なし・0 なら nil。
+    static func tableFee(for session: TableSession) -> TableFeeSplit? {
+        let e = session.extras
+        guard e.tableFee > 0, !session.participants.isEmpty else { return nil }
+        let results = finalResults(for: session)
+        let grands = session.participants.map { p in results.first { $0.participantID == p.id }?.grandTotal ?? 0 }
+        return tableFee(fee: e.tableFee, grandTotals: grands, mode: e.resolvedTableFeeMode,
+                        ids: session.participants.map(\.id), collectorID: e.tableFeeCollectorID,
+                        unit: e.resolvedTableFeeUnit)
+    }
+
     // MARK: - 1000点係数（補助機能）
 
     /// 持ち点差からポイントを算出したい場合の補助。

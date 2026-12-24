@@ -10,6 +10,8 @@ struct SettingsView: View {
     @AppStorage(AppSettingsKey.appearance) private var appearanceRaw = Appearance.system.rawValue
     @AppStorage(AppSettingsKey.defaultInputMode) private var defaultInputModeRaw = InputMode.point.rawValue
     @AppStorage(AppSettingsKey.savedRules) private var savedRulesJSON = ""
+    @AppStorage(AppSettingsKey.tableFeeMode) private var tableFeeModeRaw = TableFeeMode.split.rawValue
+    @AppStorage(AppSettingsKey.tableFeeUnit) private var tableFeeUnit = 100
 
     @Environment(\.modelContext) private var context
     @Query(sort: \Player.createdAt) private var players: [Player]
@@ -55,6 +57,30 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     Text((InputMode(rawValue: defaultInputModeRaw) ?? .point).summary)
                         .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                }
+
+                // 場代
+                VStack(alignment: .leading, spacing: Space.md) {
+                    SectionLabel(text: "場代（いつもの割り方）")
+                    Picker("場代", selection: $tableFeeModeRaw) {
+                        ForEach(TableFeeMode.allCases) { Text($0.displayName).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text((TableFeeMode(rawValue: tableFeeModeRaw) ?? .split).summary)
+                        .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: Space.md) {
+                        Text("1人ぶんをそろえる単位").font(AppFont.body(14)).foregroundStyle(Theme.ink)
+                        Spacer()
+                        Picker("単位", selection: $tableFeeUnit) {
+                            ForEach(ScoreCalculator.tableFeeUnits, id: \.self) { Text("\($0)").tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 180)
+                    }
+                    Text("例：10000を3人で、単位100なら 3300・3300・3400（端数の100はトップが持ちます）。ゲームごとにも変えられます。")
+                        .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 // 係数

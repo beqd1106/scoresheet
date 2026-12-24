@@ -16,6 +16,10 @@ enum AppSettingsKey {
     static let savedRules = "settings.savedRules"
     /// 新規ゲームで最初から使う保存ルールの ID（空ならアプリ既定）。
     static let defaultSavedRuleID = "settings.defaultSavedRuleID"
+    /// 場代の扱いの既定（TableFeeMode の rawValue）。
+    static let tableFeeMode = "settings.tableFeeMode"
+    /// 場代の1人ぶんをそろえる単位の既定（1・10・100）。
+    static let tableFeeUnit = "settings.tableFeeUnit"
 }
 
 enum Appearance: String, CaseIterable, Identifiable {
