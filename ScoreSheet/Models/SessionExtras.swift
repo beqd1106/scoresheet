@@ -14,6 +14,40 @@ enum ChipInputMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 場代の扱い。
+enum TableFeeMode: String, Codable, CaseIterable, Identifiable {
+    case off       // 場代なし（表に出さない）
+    case split     // 1人いくらかを出すだけ
+    case collect   // 勝ち頭に集める（勝ち頭がまとめて払い、ほかの人は勝ち頭に渡す）
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .off: return "なし"
+        case .split: return "1人いくら"
+        case .collect: return "勝ち頭に集める"
+        }
+    }
+    var summary: String {
+        switch self {
+        case .off: return "場代の行を出しません。"
+        case .split: return "場代の合計を全員で均等に割り、1人いくらかを出します。点数は変わりません。"
+        case .collect: return "総合計がいちばん高い人（勝ち頭）が場代をまとめて払う形にします。ほかの人の1人ぶんを勝ち頭に足し、「場代こみ」の行に出します。総合計・順位・成績は変わりません。"
+        }
+    }
+
+    /// アプリの設定で選んだ既定（新しいゲームと、場代の扱いを変えていないゲームで使う）。
+    static var appDefault: TableFeeMode {
+        UserDefaults.standard.string(forKey: AppSettingsKey.tableFeeMode).flatMap(TableFeeMode.init(rawValue:)) ?? .split
+    }
+
+    /// 端数をそろえる単位の既定（アプリの設定。未設定なら100）。
+    static var appDefaultUnit: Int {
+        let v = UserDefaults.standard.integer(forKey: AppSettingsKey.tableFeeUnit)
+        return ScoreCalculator.tableFeeUnits.contains(v) ? v : 100
+    }
+}
+
 /// 持ち枚数方式の、1人ぶんの記録。
 struct ChipStock: Codable, Equatable {
     /// 最初の枚数。nil なら卓の既定値（全員共通）。
@@ -48,8 +82,19 @@ struct SessionExtras: Codable, Equatable {
     var chipStocks: [String: ChipStock] = [:]
     /// 途中から入った人と、その人が最初に入った回戦のID（参加者IDの文字列 → 回戦ID）。
     var joinedAt: [String: UUID] = [:]
-    /// 場代の合計（全員で均等に割って見せるだけ。点数・総合計には入れない）。0 は「入れていない」。
+    /// 場代の合計（全員で均等に割る。総合計には入れない）。0 は「入れていない」。
     var tableFee: Int = 0
+    /// このゲームの場代の扱い。nil はアプリの設定に従う。
+    var tableFeeMode: TableFeeMode?
+    /// 勝ち頭が同点のとき、まとめて払う人（参加者ID）。nil なら前の席の人。
+    var tableFeeCollectorID: UUID?
+    /// 1人ぶんをそろえる単位（1・10・100）。nil はアプリの設定に従う。
+    var tableFeeUnit: Int?
+
+    var resolvedTableFeeUnit: Int { tableFeeUnit ?? TableFeeMode.appDefaultUnit }
+
+    /// 実際に使う場代の扱い。
+    var resolvedTableFeeMode: TableFeeMode { tableFeeMode ?? TableFeeMode.appDefault }
 
     static let defaultChipStart = 20
 
@@ -62,6 +107,9 @@ struct SessionExtras: Codable, Equatable {
         chipStocks = try c.decodeIfPresent([String: ChipStock].self, forKey: .chipStocks) ?? [:]
         joinedAt = try c.decodeIfPresent([String: UUID].self, forKey: .joinedAt) ?? [:]
         tableFee = max(0, try c.decodeIfPresent(Int.self, forKey: .tableFee) ?? 0)
+        tableFeeMode = try? c.decodeIfPresent(TableFeeMode.self, forKey: .tableFeeMode)
+        tableFeeCollectorID = try? c.decodeIfPresent(UUID.self, forKey: .tableFeeCollectorID)
+        tableFeeUnit = (try? c.decodeIfPresent(Int.self, forKey: .tableFeeUnit)).flatMap { $0 }
     }
 
     // MARK: 持ち枚数の計算

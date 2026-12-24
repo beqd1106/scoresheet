@@ -70,6 +70,15 @@ struct GameSettingsSheet: View {
         })
     }
 
+    private var tableFeeModeBinding: Binding<TableFeeMode> {
+        Binding(get: { session.extras.resolvedTableFeeMode }, set: { mode in
+            var e = session.extras
+            e.tableFeeMode = mode
+            session.extras = e
+            try? context.save()
+        })
+    }
+
     private func setChipMode(_ mode: ChipInputMode) {
         var e = session.extras
         e.chipMode = mode
@@ -179,6 +188,18 @@ struct GameSettingsSheet: View {
                         Button("キャンセル", role: .cancel) {}
                     } message: {
                         Text("入力済みのチップの増減は、最後の枚数が全員そろうまで 0 として扱います。")
+                    }
+
+                    // 場代
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        SectionLabel(text: "場代")
+                        Picker("場代", selection: tableFeeModeBinding) {
+                            ForEach(TableFeeMode.allCases) { Text($0.displayName).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(session.extras.resolvedTableFeeMode.summary + (session.extras.resolvedTableFeeMode == .off ? "" : "合計は表の下の「場代」で入れます。"))
+                            .font(AppFont.body(12)).foregroundStyle(Theme.inkFaint)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     // タグ

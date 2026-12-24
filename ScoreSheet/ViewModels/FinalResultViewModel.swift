@@ -45,11 +45,16 @@ final class FinalResultViewModel {
         for r in ScoreCalculator.finalResults(for: session) {
             lines.append("\(r.rank)位 \(r.name)  総合\(r.grandTotal.signedPointString)（対局\(r.roundPointTotal.signedPointString) / チップ\(r.chipPointTotal.signedPointString)）")
         }
-        let fee = session.extras.tableFee
-        if fee > 0 {
-            let shares = ScoreCalculator.tableFeeShares(for: session)
-            let each = session.participants.map { "\($0.name) \(shares[$0.id] ?? 0)" }.joined(separator: "・")
-            lines.append("場代：合計\(fee)（\(each)）")
+        if let split = ScoreCalculator.tableFee(for: session) {
+            let ps = session.participants
+            let fee = session.extras.tableFee
+            if let c = split.collectorIndex, let adj = split.adjusted {
+                lines.append("場代\(fee)：\(ps[c].name)さんがまとめて払う（場代こみ）")
+                lines.append(ps.indices.map { "\(ps[$0].name) \(adj[$0].signedPointString)" }.joined(separator: "・"))
+            } else {
+                lines.append("場代\(fee)：" + ps.indices.map { "\(ps[$0].name) \(split.shares[$0])" }.joined(separator: "・"))
+            }
+            if let note = ScoreCalculator.tableFeeExtraNote(split, names: ps.map(\.name)) { lines.append(note) }
         }
         return lines.joined(separator: "\n")
     }

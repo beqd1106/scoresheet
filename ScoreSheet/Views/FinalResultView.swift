@@ -32,7 +32,7 @@ struct FinalResultView: View {
                 }
 
                 // 場代（入れたときだけ。総合計には入れない）
-                if session.extras.tableFee > 0 { tableFeeCard }
+                tableFeeCard
 
                 // 同じメンツの通算
                 NavigationLink {
@@ -133,27 +133,48 @@ struct FinalResultView: View {
         }
     }
 
-    /// 場代の合計と、全員で割った1人ぶん。
+    /// 場代：1人いくら、または勝ち頭に集めたときの場代こみの値。
+    @ViewBuilder
     private var tableFeeCard: some View {
         let fee = session.extras.tableFee
-        let shares = ScoreCalculator.tableFeeShares(for: session)
-        return VStack(alignment: .leading, spacing: Space.md) {
-            SectionLabel(text: "場代", systemImage: "square.split.2x2")
-            NoteCard(padding: Space.lg) {
-                VStack(alignment: .leading, spacing: Space.md) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("合計 \(fee)を\(session.participants.count)人で")
-                            .font(AppFont.body(15, weight: .semibold)).foregroundStyle(Theme.ink)
-                        Spacer()
-                    }
-                    HairlineRule()
-                    ForEach(session.participants) { p in
-                        HStack(spacing: Space.sm) {
-                            PlayerDot(colorHex: p.colorHex, size: 10)
-                            Text(p.name).font(AppFont.body(15)).foregroundStyle(Theme.ink)
-                            Spacer()
-                            Text("\(shares[p.id] ?? 0)")
-                                .font(AppFont.number(17, weight: .semibold)).foregroundStyle(Theme.ink)
+        let ps = session.participants
+        if let split = ScoreCalculator.tableFee(for: session) {
+            VStack(alignment: .leading, spacing: Space.md) {
+                SectionLabel(text: split.adjusted != nil ? "場代（勝ち頭に集める）" : "場代（1人いくら）",
+                             systemImage: "square.split.2x2")
+                NoteCard(padding: Space.lg) {
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        if let c = split.collectorIndex {
+                            Text("\(ps[c].name)さんが場代\(fee)をまとめて払う")
+                                .font(AppFont.body(15, weight: .semibold)).foregroundStyle(Theme.ink)
+                        } else {
+                            Text("合計\(fee)を\(ps.count)人で")
+                                .font(AppFont.body(15, weight: .semibold)).foregroundStyle(Theme.ink)
+                        }
+                        HairlineRule()
+                        ForEach(Array(ps.enumerated()), id: \.element.id) { idx, p in
+                            HStack(spacing: Space.sm) {
+                                PlayerDot(colorHex: p.colorHex, size: 10)
+                                Text(p.name).font(AppFont.body(15)).foregroundStyle(Theme.ink).lineLimit(1)
+                                Spacer()
+                                if let adj = split.adjusted, let t = split.transfers {
+                                    Text(t[idx].signedPointString)
+                                        .font(AppFont.number(13, weight: .semibold)).foregroundStyle(Theme.inkSecond)
+                                    Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(Theme.inkFaint)
+                                    Text(adj[idx].signedPointString)
+                                        .font(AppFont.number(17, weight: .bold))
+                                        .foregroundStyle(Theme.pointColor(adj[idx]))
+                                        .frame(minWidth: 64, alignment: .trailing)
+                                } else {
+                                    Text("\(split.shares[idx])")
+                                        .font(AppFont.number(17, weight: .semibold)).foregroundStyle(Theme.ink)
+                                }
+                            }
+                        }
+                        if let note = ScoreCalculator.tableFeeExtraNote(split, names: ps.map(\.name)) {
+                            Label(note, systemImage: "info.circle")
+                                .font(AppFont.body(13)).foregroundStyle(Theme.inkSecond)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

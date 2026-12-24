@@ -228,7 +228,7 @@ struct TableScoreView: View {
         .sheet(isPresented: $showTableFee) {
             TableFeeSheet(participants: participants,
                           grandTotals: (0..<n).map { grandTotal($0) },
-                          initialFee: session.extras.tableFee) { saveTableFee($0) }
+                          extras: session.extras) { saveTableFee($0) }
         }
     }
 
@@ -845,8 +845,10 @@ struct TableScoreView: View {
                     .font(AppFont.number(19, weight: .bold))
                     .foregroundStyle(Theme.pointColor(v)))
             }
-            gridLine()
-            tableFeeRow(colW: colW)
+            if session.extras.resolvedTableFeeMode != .off {
+                gridLine()
+                tableFeeRow(colW: colW)
+            }
         }
         .padding(.horizontal, hPad)
         .padding(.bottom, Space.xs)
@@ -854,43 +856,58 @@ struct TableScoreView: View {
         .overlay(alignment: .top) { HairlineRule() }
     }
 
-    /// 場代の行。合計を入れると、全員で割った1人ぶんを並べる（総合計には入れない）。
-    /// 行のどこを押しても入力シートが開く。
+    /// 場代の行。行のどこを押しても入力シートが開く。総合計には入れない。
+    /// ・1人いくら：1人ぶんを並べる
+    /// ・勝ち頭に集める：場代こみの値を並べる
     private func tableFeeRow(colW: CGFloat) -> some View {
-        let fee = session.extras.tableFee
-        let shares = ScoreCalculator.tableFeeShares(fee: fee, grandTotals: (0..<n).map { grandTotal($0) })
+        let e = session.extras
+        let mode = e.resolvedTableFeeMode
+        let split = ScoreCalculator.tableFee(fee: e.tableFee, grandTotals: (0..<n).map { grandTotal($0) },
+                                            mode: mode, ids: participants.map(\.id),
+                                            collectorID: e.tableFeeCollectorID, unit: e.resolvedTableFeeUnit)
+        let title = (split?.adjusted != nil) ? "場代こみ" : "場代"
         return Button {
             focus = nil
             showTableFee = true
         } label: {
             HStack(spacing: 0) {
-                gridCell(width: labelW, height: 36, showRight: true) {
+                gridCell(width: labelW, height: 38, showRight: true) {
                     HStack(spacing: 3) {
-                        Text("場代").font(AppFont.body(12, weight: .semibold)).foregroundStyle(Theme.inkSecond)
-                        Image(systemName: fee > 0 ? "pencil" : "plus.circle.fill")
+                        Text(title).font(AppFont.body(12, weight: .semibold)).foregroundStyle(Theme.inkSecond)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        Image(systemName: split != nil ? "pencil" : "plus.circle.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Theme.accent)
                     }
                 }
-                if fee > 0 {
+                if let split {
                     ForEach(0..<n, id: \.self) { idx in
-                        gridCell(width: colW, height: 36, showRight: idx < n - 1) {
-                            Text("\(idx < shares.count ? shares[idx] : 0)")
-                                .font(AppFont.number(14, weight: .semibold))
-                                .foregroundStyle(Theme.inkSecond)
+                        gridCell(width: colW, height: 38, showRight: idx < n - 1) {
+                            if let adj = split.adjusted {
+                                Text(adj[idx].signedPointString)
+                                    .font(AppFont.number(15, weight: .bold))
+                                    .foregroundStyle(Theme.pointColor(adj[idx]))
+                                    .lineLimit(1).minimumScaleFactor(0.6)
+                            } else {
+                                Text("\(split.shares[idx])")
+                                    .font(AppFont.number(14, weight: .semibold))
+                                    .foregroundStyle(Theme.inkSecond)
+                                    .lineLimit(1).minimumScaleFactor(0.6)
+                            }
                         }
                     }
                 } else {
-                    Text("合計を入れると、\(n)人で均等に割ります")
+                    Text(mode == .collect ? "合計を入れると、勝ち頭に集めます" : "合計を入れると、\(n)人で割ります")
                         .font(AppFont.body(12))
                         .foregroundStyle(Theme.inkFaint)
-                        .frame(width: colW * CGFloat(n), height: 36)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(width: colW * CGFloat(n), height: 38)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(fee > 0 ? "場代 合計\(fee)。1人ぶんを見る・直す" : "場代を入れる")
+        .accessibilityLabel(split != nil ? "場代 合計\(e.tableFee)。押すと見る・直す" : "場代を入れる")
     }
 
     private func footerRow(title: String, colW: CGFloat, big: Bool,
@@ -1378,10 +1395,13 @@ struct TableScoreView: View {
         .accessibilityLabel("\(participants[idx].name)のチップ。持ち枚数を入れる")
     }
 
-    /// 場代の合計を保存する（0 で消す）。点数の入力とは別に、その場で保存する。
-    private func saveTableFee(_ fee: Int) {
+    /// 場代を保存する（合計 0 で消す）。割り方・単位はこのゲームの設定として残す。
+    private func saveTableFee(_ r: TableFeeSheet.Result) {
         var e = session.extras
-        e.tableFee = max(0, fee)
+        e.tableFee = max(0, r.fee)
+        if r.mode != e.resolvedTableFeeMode { e.tableFeeMode = r.mode }
+        if r.unit != e.resolvedTableFeeUnit { e.tableFeeUnit = r.unit }
+        e.tableFeeCollectorID = r.collectorID
         session.extras = e
         persist()
     }
